@@ -46,7 +46,6 @@ export default function App() {
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, []);
-
   const gameRef     = useRef<Phaser.Game | null>(null);
   const disruptRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -128,8 +127,26 @@ export default function App() {
 
   // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className="flex items-center justify-center w-screen h-screen bg-black overflow-hidden">
-      <div className="relative" style={{ width: 800, height: 600, flexShrink: 0, transform: `scale(${scale})` }}>
+    <div className="flex items-center justify-center w-screen h-screen bg-[#0b1026] overflow-hidden">
+      <div
+        className="relative"
+        style={{
+          width:  800 * scale,
+          height: 600 * scale,
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            width: 800,
+            height: 600,
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+            position: 'absolute',
+            top: 0,
+            left: 0,
+          }}
+        >
 
         {/* Phaser canvas mount point — always in DOM so Phaser can find it */}
         <div
@@ -168,6 +185,7 @@ export default function App() {
             />
           </div>
         )}
+        </div>
       </div>
     </div>
   );

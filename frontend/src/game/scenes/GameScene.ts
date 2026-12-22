@@ -56,8 +56,8 @@ const STOPS: TransitStop[] = [
 
 const DESTINATIONS: Destination[] = [
   { id: 'office',  name: 'City Office',    position: { x: 680, y: 80  }, deadline: 120 },
-  { id: 'stadium', name: 'Stadium',        position: { x: 100, y: 480 }, deadline: 150 },
-  { id: 'airport', name: 'Airport',        position: { x: 720, y: 500 }, deadline: 180 },
+  { id: 'stadium', name: 'Stadium',        position: { x: 60,  y: 540 }, deadline: 150 },
+  { id: 'airport', name: 'Airport',        position: { x: 740, y: 540 }, deadline: 180 },
 ];
 
 export class GameScene extends Phaser.Scene {
