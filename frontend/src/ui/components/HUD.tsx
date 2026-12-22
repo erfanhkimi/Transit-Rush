@@ -51,7 +51,7 @@ function useBoardingProgress(boarding: StopInfo | null): number {
 /** Minimap drawn on a canvas element, updated each render. */
 function Minimap({ data }: { data: MinimapData }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const W = 200, H = 150;
+  const W = 240, H = 180;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -59,7 +59,6 @@ function Minimap({ data }: { data: MinimapData }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Map world → canvas coords
     const sx = (wx: number) => (wx / data.worldW) * W;
     const sy = (wy: number) => (wy / data.worldH) * H;
 
@@ -71,58 +70,59 @@ function Minimap({ data }: { data: MinimapData }) {
     ctx.strokeStyle = '#6b7a9a';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([]);
-    ctx.strokeRect(sx(20), sy(20), sx(1560) - sx(20), sy(1180) - sy(20));
+    ctx.strokeRect(sx(20), sy(20), sx(1580) - sx(20), sy(1180) - sy(20));
 
-    // ── Bus routes — dashed coloured lines connecting stops ─────────────────
-    const routeColors = ['#ff8a3d', '#ffd166'];
+    // ── Bus routes — one colour per route, dashed line ──────────────────────
+    const routeColors = ['#4ade80', '#ff8a3d', '#c084fc'];
     data.busRoutes.forEach((route, ri) => {
       if (route.length < 2) return;
       ctx.strokeStyle = routeColors[ri % routeColors.length];
       ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 3]);
+      ctx.setLineDash([5, 3]);
       ctx.beginPath();
       ctx.moveTo(sx(route[0].x), sy(route[0].y));
       for (let i = 1; i < route.length; i++) ctx.lineTo(sx(route[i].x), sy(route[i].y));
       ctx.stroke();
-      ctx.setLineDash([]);
     });
+    ctx.setLineDash([]);
 
     // ── Train stations ──────────────────────────────────────────────────────
-    data.stops.forEach(s => {
-      if (s.kind === 'train_station') {
-        ctx.fillStyle = '#e8355a';
-        ctx.strokeStyle = '#ff6080';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(sx(s.x), sy(s.y), 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
+    data.stops.filter(s => s.kind === 'train_station').forEach(s => {
+      ctx.fillStyle = '#e8355a';
+      ctx.strokeStyle = '#ff8fa3';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(sx(s.x), sy(s.y), 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     });
 
     // ── Bus stops ───────────────────────────────────────────────────────────
-    data.stops.forEach(s => {
-      if (s.kind === 'bus_stop') {
-        ctx.fillStyle = '#ff8a3d';
-        ctx.strokeStyle = '#ffaa66';
-        ctx.lineWidth = 0.8;
-        const bx = sx(s.x) - 3.5, by = sy(s.y) - 3.5;
-        ctx.fillRect(bx, by, 7, 7);
-        ctx.strokeRect(bx, by, 7, 7);
-      }
+    // Colour-code by which route the stop belongs to
+    const routeForStop = (x: number, y: number) => {
+      // Match by proximity to route line y
+      if (Math.abs(y - 240) < 30) return 0;
+      if (Math.abs(y - 500) < 30) return 1;
+      return 2;
+    };
+    data.stops.filter(s => s.kind === 'bus_stop').forEach(s => {
+      const ri = routeForStop(s.x, s.y);
+      ctx.fillStyle = routeColors[ri];
+      ctx.strokeStyle = '#ffffff44';
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(sx(s.x) - 4, sy(s.y) - 4, 8, 8);
+      ctx.strokeRect(sx(s.x) - 4, sy(s.y) - 4, 8, 8);
     });
 
     // ── Live buses ──────────────────────────────────────────────────────────
     data.buses.forEach(b => {
-      // Only draw if within world bounds (some buses spawn offscreen)
-      if (b.x < 0 || b.x > data.worldW || b.y < 0 || b.y > data.worldH) return;
-      ctx.fillStyle = '#ffdd88';
-      ctx.strokeStyle = '#ff8a3d';
-      ctx.lineWidth = 1;
-      const bx = sx(b.x), by = sy(b.y);
-      // Small rectangle oriented horizontally
-      ctx.fillRect(bx - 4, by - 2, 8, 4);
-      ctx.strokeRect(bx - 4, by - 2, 8, 4);
+      if (b.x < -50 || b.x > data.worldW + 50 || b.y < 0 || b.y > data.worldH) return;
+      const ri = routeForStop(b.x, b.y);
+      ctx.fillStyle = routeColors[ri];
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(sx(b.x) - 5, sy(b.y) - 2.5, 10, 5);
+      ctx.strokeRect(sx(b.x) - 5, sy(b.y) - 2.5, 10, 5);
     });
 
     // ── Destination ─────────────────────────────────────────────────────────
@@ -130,10 +130,9 @@ function Minimap({ data }: { data: MinimapData }) {
     ctx.strokeStyle = '#fff0a0';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx(data.dx), sy(data.dy), 5, 0, Math.PI * 2);
+    ctx.arc(sx(data.dx), sy(data.dy), 5.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Inner dot
     ctx.fillStyle = '#0a0f1e';
     ctx.beginPath();
     ctx.arc(sx(data.dx), sy(data.dy), 2, 0, Math.PI * 2);
@@ -141,9 +140,9 @@ function Minimap({ data }: { data: MinimapData }) {
 
     // ── Player ──────────────────────────────────────────────────────────────
     ctx.strokeStyle = '#38e8ff';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(sx(data.px), sy(data.py), 5, 0, Math.PI * 2);
+    ctx.arc(sx(data.px), sy(data.py), 5.5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = '#38e8ff';
     ctx.beginPath();
@@ -158,14 +157,15 @@ function Minimap({ data }: { data: MinimapData }) {
       borderRadius: 8,
       background: '#0a0f1eee',
       padding: '5px 5px 4px',
-      boxShadow: '0 4px 16px #000a',
+      boxShadow: '0 4px 20px #000c',
     }}>
       <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 3px', letterSpacing: '0.18em', textAlign: 'center', fontWeight: 600 }}>MAP</p>
       <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 4 }} />
-      <div style={{ display: 'flex', gap: 7, marginTop: 4, justifyContent: 'center' }}>
+      <div style={{ display: 'flex', gap: 7, marginTop: 4, justifyContent: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
-        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Bus stop</span>
-        <span style={{ fontSize: 7, color: '#ffdd88' }}>▬ Bus</span>
+        <span style={{ fontSize: 7, color: '#4ade80' }}>■ Route A</span>
+        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Route B</span>
+        <span style={{ fontSize: 7, color: '#c084fc' }}>■ Route C</span>
         <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
         <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
       </div>

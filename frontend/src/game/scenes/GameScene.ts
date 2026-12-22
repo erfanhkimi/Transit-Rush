@@ -84,15 +84,24 @@ function computeMarks(): number[] {
 }
 
 const BUS_STOPS: TransitStop[] = [
-  { id: 'market',    kind: 'bus_stop', name: 'Market St',      position: { x: 220,  y: 500  }, options: ['bus'] },
-  { id: 'plaza',     kind: 'bus_stop', name: 'City Plaza',     position: { x: 790,  y: 500  }, options: ['bus'] },
-  { id: 'techpark',  kind: 'bus_stop', name: 'Tech Park',      position: { x: 1140, y: 500  }, options: ['bus'] },
-  { id: 'stadium_s', kind: 'bus_stop', name: 'Stadium Stop',   position: { x: 460,  y: 760  }, options: ['bus'] },
+  // Route A — y≈240 road (top horizontal) — 3 stops
+  { id: 'northgate',  kind: 'bus_stop', name: 'North Gate',    position: { x: 200,  y: 240  }, options: ['bus'] },
+  { id: 'midtown',    kind: 'bus_stop', name: 'Midtown',       position: { x: 790,  y: 240  }, options: ['bus'] },
+  { id: 'eastgate',   kind: 'bus_stop', name: 'East Gate',     position: { x: 1380, y: 240  }, options: ['bus'] },
+  // Route B — y≈500 road (middle horizontal) — 3 stops
+  { id: 'market',     kind: 'bus_stop', name: 'Market St',     position: { x: 220,  y: 500  }, options: ['bus'] },
+  { id: 'plaza',      kind: 'bus_stop', name: 'City Plaza',    position: { x: 790,  y: 500  }, options: ['bus'] },
+  { id: 'techpark',   kind: 'bus_stop', name: 'Tech Park',     position: { x: 1380, y: 500  }, options: ['bus'] },
+  // Route C — y≈760 road (bottom horizontal) — 3 stops
+  { id: 'stadium_s',  kind: 'bus_stop', name: 'Stadium',       position: { x: 220,  y: 760  }, options: ['bus'] },
+  { id: 'riverside',  kind: 'bus_stop', name: 'Riverside',     position: { x: 790,  y: 760  }, options: ['bus'] },
+  { id: 'airport_s',  kind: 'bus_stop', name: 'Airport Rd',    position: { x: 1380, y: 760  }, options: ['bus'] },
 ];
 
-// Bus routes — each route is an ordered list of stop IDs, with x positions on that road
-const BUS_ROUTE_A: string[] = ['market', 'plaza', 'techpark'];        // y≈500 road
-const BUS_ROUTE_B: string[] = ['stadium_s'];                           // y≈760 road (single timed stop)
+// Bus routes — ordered stop-id lists (each route has buses running both ways)
+const BUS_ROUTE_A: string[] = ['northgate', 'midtown', 'eastgate'];   // y≈240
+const BUS_ROUTE_B: string[] = ['market',    'plaza',   'techpark'];   // y≈500
+const BUS_ROUTE_C: string[] = ['stadium_s', 'riverside','airport_s']; // y≈760
 
 const STOPS: TransitStop[] = [...TRAIN_STATIONS, ...BUS_STOPS];
 
@@ -638,8 +647,8 @@ export class GameScene extends Phaser.Scene {
       const dwellingCar = this.trafficCars.find(c => c.sprite === this.riding && c.dwell > 0);
       if (dwellingCar) {
         const nearbyBusStop = BUS_STOPS.find(bs =>
-          Math.abs(bs.position.x - this.riding!.x) < 25 &&
-          Math.abs(bs.position.y - this.riding!.y) < 25
+          Math.abs(bs.position.x - this.riding!.x) < 30 &&
+          Math.abs(bs.position.y - this.riding!.y) < 30
         );
         if (nearbyBusStop) {
           // Show exit prompt
@@ -782,19 +791,38 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnBuses(): void {
-    // Route A: y≈500 road, stopping at market(220), plaza(790), techpark(1140)
-    const busAStopXs = [220, 790, 1140];
-    const busBStopXs = [460];
+    // Each route: two buses — one going right (+speed), one going left (-speed).
+    // Stop x-positions must exactly match the BUS_STOPS positions for boarding to work.
 
-    ([
-      [-600, H_ROADS[1] - 7, 50, busAStopXs],
-      [GAME_WIDTH + 500, H_ROADS[1] + 7, -50, [...busAStopXs].reverse()],
-      [-700, H_ROADS[2] - 7, 48, busBStopXs],
-    ] as const).forEach(([x, y, speed, stops]) => {
-      const sprite = this.add.image(x, y, 'bus_vehicle').setDepth(5).setDisplaySize(44, 18).setFlipX(speed < 0);
+    // Route A — y≈240 road  stops at x: 200, 790, 1380
+    const rAStops = [200, 790, 1380];
+    // Route B — y≈500 road  stops at x: 220, 790, 1380
+    const rBStops = [220, 790, 1380];
+    // Route C — y≈760 road  stops at x: 220, 790, 1380
+    const rCStops = [220, 790, 1380];
+
+    const busConfigs: [number, number, number, number[]][] = [
+      // [startX, laneY, speed, stopXs]
+      // Route A — rightbound  (lane y = H_ROADS[0]-7 = 233)
+      [-500,            H_ROADS[0] - 7,  52, rAStops],
+      // Route A — leftbound   (lane y = H_ROADS[0]+7 = 247)
+      [GAME_WIDTH + 400, H_ROADS[0] + 7, -52, [...rAStops].reverse()],
+      // Route B — rightbound  (lane y = H_ROADS[1]-7 = 493)
+      [-700,            H_ROADS[1] - 7,  50, rBStops],
+      // Route B — leftbound   (lane y = H_ROADS[1]+7 = 507)
+      [GAME_WIDTH + 600, H_ROADS[1] + 7, -50, [...rBStops].reverse()],
+      // Route C — rightbound  (lane y = H_ROADS[2]-7 = 753)
+      [-900,            H_ROADS[2] - 7,  48, rCStops],
+      // Route C — leftbound   (lane y = H_ROADS[2]+7 = 767)
+      [GAME_WIDTH + 800, H_ROADS[2] + 7, -48, [...rCStops].reverse()],
+    ];
+
+    busConfigs.forEach(([x, y, speed, stops]) => {
+      const sprite = this.add.image(x, y, 'bus_vehicle')
+        .setDepth(5).setDisplaySize(44, 18).setFlipX(speed < 0);
       this.trafficCars.push({
         sprite, speed, currentSpeed: Math.abs(speed), axis: 'h', lane: y,
-        min: -100, max: GAME_WIDTH + 100,
+        min: -150, max: GAME_WIDTH + 150,
         length: 44, stops: stops as number[], dwell: 0, nextStop: null,
       });
     });
@@ -969,15 +997,22 @@ export class GameScene extends Phaser.Scene {
   private emitMinimapData(): void {
     const dest = DESTINATIONS[this.currentDestIndex];
 
-    // Collect live bus positions (trafficCars that have scheduled stops = buses)
+    // Collect live bus positions (trafficCars with scheduled stops = buses)
     const buses = this.trafficCars
       .filter(c => c.stops.length > 0)
       .map(c => ({ x: c.sprite.x, y: c.sprite.y }));
 
-    // Bus route polylines: Route A connects the 3 stops on y≈500; Route B the 1 stop on y≈760
+    // Bus route polylines — one per route, in stop order
     const busRoutes = [
-      BUS_STOPS.filter(s => BUS_ROUTE_A.includes(s.id)).map(s => ({ x: s.position.x, y: s.position.y })),
-      BUS_STOPS.filter(s => BUS_ROUTE_B.includes(s.id)).map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_A.includes(s.id))
+               .sort((a, b) => BUS_ROUTE_A.indexOf(a.id) - BUS_ROUTE_A.indexOf(b.id))
+               .map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_B.includes(s.id))
+               .sort((a, b) => BUS_ROUTE_B.indexOf(a.id) - BUS_ROUTE_B.indexOf(b.id))
+               .map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_C.includes(s.id))
+               .sort((a, b) => BUS_ROUTE_C.indexOf(a.id) - BUS_ROUTE_C.indexOf(b.id))
+               .map(s => ({ x: s.position.x, y: s.position.y })),
     ];
 
     const data: MinimapData = {
