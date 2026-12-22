@@ -167,26 +167,24 @@ export class PreloadScene extends Phaser.Scene {
     });
 
     // ── Bus stop ────────────────────────────────────────────────────────────
-    draw('bus_stop', 48, 60, g => {
+    draw('bus_stop', 32, 40, g => {
       // Post
-      g.fillStyle(0x44546a).fillRect(22, 12, 4, 44);
+      g.fillStyle(0x44546a).fillRect(14, 8, 3, 30);
       // Shelter roof
-      g.fillStyle(0xff8a3d).fillRoundedRect(4, 8, 40, 8, 4);
-      g.fillStyle(0xffaa66, 0.6).fillRect(4, 8, 40, 4);
-      // Shelter back wall
-      g.fillStyle(0x1e2d50, 0.7).fillRoundedRect(4, 16, 8, 24, 2);
+      g.fillStyle(0xff8a3d).fillRoundedRect(2, 5, 28, 6, 3);
+      g.fillStyle(0xffaa66, 0.6).fillRect(2, 5, 28, 3);
       // Sign board
-      g.fillStyle(0xffffff).fillRoundedRect(6, 16, 36, 22, 3);
-      g.fillStyle(0xff8a3d).fillRoundedRect(8, 18, 32, 18, 2);
+      g.fillStyle(0xffffff).fillRoundedRect(4, 11, 24, 14, 2);
+      g.fillStyle(0xff8a3d).fillRoundedRect(5, 12, 22, 12, 2);
       // Bus silhouette on sign
-      g.fillStyle(0xffffff).fillRoundedRect(10, 20, 28, 14, 3);
-      g.fillStyle(0xff8a3d).fillRoundedRect(12, 22, 8, 8, 1);
-      g.fillStyle(0xff8a3d).fillRoundedRect(22, 22, 8, 8, 1);
-      g.fillStyle(0xff8a3d).fillCircle(14, 31, 2.5);
-      g.fillStyle(0xff8a3d).fillCircle(26, 31, 2.5);
+      g.fillStyle(0xffffff).fillRoundedRect(7, 13, 18, 9, 2);
+      g.fillStyle(0xff8a3d).fillRoundedRect(8, 14, 5, 5, 1);
+      g.fillStyle(0xff8a3d).fillRoundedRect(15, 14, 5, 5, 1);
+      g.fillStyle(0xff8a3d).fillCircle(10, 20, 1.8);
+      g.fillStyle(0xff8a3d).fillCircle(17, 20, 1.8);
       // Bench
-      g.fillStyle(0x8b6914).fillRoundedRect(6, 42, 36, 6, 2);
-      g.fillStyle(0x6b4f10).fillRect(8, 48, 4, 6).fillRect(34, 48, 4, 6);
+      g.fillStyle(0x8b6914).fillRoundedRect(4, 28, 24, 4, 2);
+      g.fillStyle(0x6b4f10).fillRect(5, 32, 3, 4).fillRect(22, 32, 3, 4);
     });
 
     // ── Destination marker ──────────────────────────────────────────────────

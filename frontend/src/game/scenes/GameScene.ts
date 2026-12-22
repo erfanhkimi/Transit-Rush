@@ -715,7 +715,7 @@ export class GameScene extends Phaser.Scene {
   // ── Car collision — instant game over ─────────────────────────────────────
 
   private checkCarCollision(): void {
-    if (this.hitByCar || this.ended || this.boarding) return;
+    if (this.hitByCar || this.ended || this.boarding || this.waiting) return;
     const px = this.player.x, py = this.player.y;
     const hit = this.trafficCars.some(car => {
       // Skip stationary/offscreen cars
