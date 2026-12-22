@@ -41,7 +41,7 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [scale, setScale] = useState(1);
   useEffect(() => {
-    const fit = () => setScale(Math.min(1, window.innerWidth / 800, window.innerHeight / 600));
+    const fit = () => setScale(Math.min(window.innerWidth / 800, window.innerHeight / 600));
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);

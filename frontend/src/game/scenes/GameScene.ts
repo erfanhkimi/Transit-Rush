@@ -480,7 +480,10 @@ export class GameScene extends Phaser.Scene {
     const dest   = DESTINATIONS[this.currentDestIndex];
     const config = (TRANSPORT_DEFAULTS as unknown as Record<string, { cost: number; duration: number; waitTime: number; reliability: number }>)[type];
 
-    // Subtract travel time from resources immediately
+    // Clear the boarding card immediately so the player sees travel start
+    this.game.events.emit('boarding-start', null);
+
+    // Subtract travel time from resources
     this.resources.timeRemaining = Math.max(0, this.resources.timeRemaining - config.duration);
     this.emitResources();
 
@@ -559,7 +562,6 @@ export class GameScene extends Phaser.Scene {
     this.boardingProgress = 0;
     this.player.setVelocity(0, 0);
     this.player.setMaxVelocity(PLAYER_SPEED);
-    this.game.events.emit('boarding-start', null);
     this.game.events.emit('notice', `✓ Arrived by ${type}`, true);
     this.cameras.main.flash(300, 56, 232, 255);
   }
