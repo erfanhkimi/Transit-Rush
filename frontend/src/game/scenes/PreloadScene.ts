@@ -1,9 +1,92 @@
 import Phaser from 'phaser';
 
+// ── Procedural SFX via Web Audio API ────────────────────────────────────────
+// Called once from PreloadScene.create() so sounds are ready before the game starts.
+export function generateSFX(): void {
+  // We attach a small audio helper to window so GameScene can call it without
+  // importing the entire audio stack.
+  const ctx = new (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+
+  function tone(
+    freq: number, type: OscillatorType, durationSec: number,
+    gainPeak: number, freqEnd?: number,
+  ): AudioBuffer {
+    const sr     = ctx.sampleRate;
+    const len    = Math.ceil(sr * durationSec);
+    const buf    = ctx.createBuffer(1, len, sr);
+    const data   = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t    = i / sr;
+      const env  = Math.exp(-t * 6 / durationSec);        // simple decay
+      const f    = freqEnd ? freq + (freqEnd - freq) * (t / durationSec) : freq;
+      let  s     = 0;
+      if (type === 'sine')     s = Math.sin(2 * Math.PI * f * t);
+      else if (type === 'square') s = Math.sign(Math.sin(2 * Math.PI * f * t));
+      else if (type === 'sawtooth') s = 2 * (f * t % 1) - 1;
+      data[i] = s * env * gainPeak;
+    }
+    return buf;
+  }
+
+  function noise(durationSec: number, gainPeak: number): AudioBuffer {
+    const sr  = ctx.sampleRate;
+    const len = Math.ceil(sr * durationSec);
+    const buf = ctx.createBuffer(1, len, sr);
+    const d   = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.exp(-i / len * 8);
+      d[i] = (Math.random() * 2 - 1) * env * gainPeak;
+    }
+    return buf;
+  }
+
+  const sounds: Record<string, AudioBuffer> = {
+    // board — rising chime (G4→B4)
+    board:      tone(392, 'sine', 0.35, 0.5, 494),
+    // ding — quick bell (C5)
+    ding:       tone(523, 'sine', 0.25, 0.6),
+    // arrive — happy two-tone (C5+E5 arpeggio)
+    arrive:     (() => {
+      const sr  = ctx.sampleRate;
+      const len = Math.ceil(sr * 0.6);
+      const buf = ctx.createBuffer(1, len, sr);
+      const d   = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const t   = i / sr;
+        const env = t < 0.3 ? Math.exp(-t * 8) : Math.exp(-(t - 0.3) * 8);
+        const f   = t < 0.3 ? 523 : 659;
+        d[i] = Math.sin(2 * Math.PI * f * t) * env * 0.5;
+      }
+      return buf;
+    })(),
+    // fail — descending buzz
+    fail:       tone(220, 'sawtooth', 0.5, 0.35, 110),
+    // disruption — warning blip (A4 square)
+    disruption: tone(440, 'square', 0.2, 0.25),
+    // hit — short noise burst
+    hit:        noise(0.3, 0.6),
+    // footstep — very quiet tick
+    footstep:   tone(80, 'sine', 0.08, 0.15),
+  };
+
+  // Attach a play function to window so GameScene can use it
+  (window as unknown as { _sfx: (key: string) => void })._sfx = (key: string) => {
+    const buf = sounds[key];
+    if (!buf) return;
+    // Resume context on first user gesture (browsers require this)
+    if (ctx.state === 'suspended') ctx.resume();
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start();
+  };
+}
+
 export class PreloadScene extends Phaser.Scene {
   constructor() { super({ key: 'PreloadScene' }); }
 
   create(): void {
+    generateSFX();   // build Web Audio buffers before the game starts
     const draw = (key: string, w: number, h: number, fn: (g: Phaser.GameObjects.Graphics) => void) => {
       const g = this.make.graphics({ x: 0, y: 0 });
       fn(g);
@@ -281,4 +364,8 @@ export class PreloadScene extends Phaser.Scene {
 
     this.scene.start('GameScene');
   }
+}
+
+export function playSFX(key: string): void {
+  (window as unknown as { _sfx?: (k: string) => void })._sfx?.(key);
 }

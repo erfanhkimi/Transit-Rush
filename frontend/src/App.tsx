@@ -10,13 +10,14 @@ import {
 import HUD, { type StopInfo, type Notice } from './ui/components/HUD';
 import MainMenu      from './ui/screens/MainMenu';
 import ResultsScreen from './ui/screens/ResultsScreen';
+import TutorialScreen from './ui/screens/TutorialScreen';
 import type { Resources, TransitEvent, JourneyResult, TransitEventType } from './shared/types';
 import { STARTING_MONEY, STARTING_STRESS, AI_CACHE_TTL_MS } from './shared/constants';
 import { loadProgression, recordJourneyResult } from './progression/storage';
 import { fetchDirectorEvent } from './api/director';
 import { buildStats, emptySession, type SessionData } from './ai/analyzer';
 
-type Screen = 'menu' | 'game' | 'results';
+type Screen = 'menu' | 'tutorial' | 'game' | 'results';
 
 const DESTINATION_NAMES: Record<string, string> = {
   office:  'City Office',
@@ -131,7 +132,7 @@ export default function App() {
 
   // ── Destroy Phaser when leaving game screen ─────────────────────────────
   useEffect(() => {
-    if (screen === 'menu' && gameRef.current) {
+    if ((screen === 'menu' || screen === 'tutorial') && gameRef.current) {
       gameRef.current.destroy(true);
       gameRef.current = null;
       sessionRef.current = emptySession();
@@ -177,7 +178,13 @@ export default function App() {
 
           {screen === 'menu' && (
             <div className="absolute inset-0">
-              <MainMenu onStart={handleStart} highScore={highScore} />
+              <MainMenu onStart={handleStart} onTutorial={() => setScreen('tutorial')} highScore={highScore} />
+            </div>
+          )}
+
+          {screen === 'tutorial' && (
+            <div className="absolute inset-0">
+              <TutorialScreen onBack={() => setScreen('menu')} />
             </div>
           )}
 

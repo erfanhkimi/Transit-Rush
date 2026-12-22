@@ -1,4 +1,4 @@
-export default function MainMenu({ onStart, highScore }: { onStart: () => void; highScore: number }) {
+export default function MainMenu({ onStart, onTutorial, highScore }: { onStart: () => void; onTutorial: () => void; highScore: number }) {
   return (
     <div className="scene relative flex flex-col items-center justify-center w-full h-full text-white select-none">
       <div className="absolute bottom-0 inset-x-0 flex items-end gap-1 opacity-70">
@@ -19,10 +19,11 @@ export default function MainMenu({ onStart, highScore }: { onStart: () => void; 
         )}
         {highScore === 0 && <div className="mb-5" />}
         <button onClick={onStart} className="btn btn-go text-xl">START JOURNEY</button>
-        <div className="panel mt-7 mb-10 px-7 py-4 w-[460px] text-sm text-slate-300 space-y-2">
-          <p className="font-bold tracking-widest text-[#38e8ff]">HOW TO PLAY</p>
+        <button onClick={onTutorial} className="btn btn-alt mt-3" style={{ fontSize: 13, padding: '10px 28px' }}>📖 HOW TO PLAY</button>
+        <div className="panel mt-6 mb-10 px-7 py-4 w-[460px] text-sm text-slate-300 space-y-2">
+          <p className="font-bold tracking-widest text-[#38e8ff]">QUICK CONTROLS</p>
           <p><span className="key">W</span><span className="key">A</span><span className="key">S</span><span className="key">D</span> or <span className="key">↑</span><span className="key">←</span><span className="key">↓</span><span className="key">→</span> to move</p>
-          <p><span className="key">E</span> at a station or bus stop to board</p>
+          <p><span className="key">E</span> at a station or bus stop to board / get off</p>
           <p>Reach the flag in time. Watch your money and stress.</p>
         </div>
       </div>

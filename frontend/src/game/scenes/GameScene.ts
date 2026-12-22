@@ -8,6 +8,7 @@ import {
 import type {
   Resources, TransitStop, Destination, TransitEvent, JourneyResult, TransportType,
 } from '../../shared/types';
+import { playSFX } from '../scenes/PreloadScene';
 
 // ─── Event keys used to talk to React ───────────────────────────────────────
 export const EVT_RESOURCES_UPDATE = 'resources-update';
@@ -550,6 +551,7 @@ export class GameScene extends Phaser.Scene {
       waitSeconds:     Math.round(this.waited),
     };
     this.game.events.emit(EVT_JOURNEY_COMPLETE, result);
+    playSFX(success ? 'arrive' : 'fail');
   }
 
   // ── Movement ───────────────────────────────────────────────────────────────
@@ -676,6 +678,7 @@ export class GameScene extends Phaser.Scene {
       this.resources.money -= TRANSPORT_DEFAULTS[type].cost;
       this.player.setVelocity(0, 0).setVisible(false);
       (this.player.body as Phaser.Physics.Arcade.Body).enable = false;
+      playSFX('board');
       this.game.events.emit('boarding-start', { ...this.stopInfo(stop), riding: true });
       this.emitResources();
       return;
@@ -702,6 +705,7 @@ export class GameScene extends Phaser.Scene {
           if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
             this.endRide();
             this.player.setPosition(nearbyBusStop.position.x, nearbyBusStop.position.y + 10);
+            playSFX('ding');
             this.game.events.emit('notice', `✓ Got off at ${nearbyBusStop.name}`, true);
             return;
           }
@@ -721,6 +725,7 @@ export class GameScene extends Phaser.Scene {
           if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
             this.endRide();
             this.player.setPosition(st.position.x, st.position.y + 12);
+            playSFX('ding');
             this.game.events.emit('notice', `✓ Got off at ${st.name}`, true);
             return;
           }
@@ -756,6 +761,7 @@ export class GameScene extends Phaser.Scene {
     if (!hit) return;
 
     this.hitByCar = true;
+    playSFX('hit');
     // Flash the player red three times then end journey
     this.player.setTint(0xff2222);
     this.game.events.emit('notice', '🚗 Hit by a car!', false);
@@ -788,6 +794,7 @@ export class GameScene extends Phaser.Scene {
   private applyDisruption(evt: TransitEvent): void {
     this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_DISRUPTION[evt.severity]);
     this.resources.timeRemaining = Math.max(0, this.resources.timeRemaining - evt.duration);
+    playSFX('disruption');
     this.game.events.emit(EVT_DISRUPTION, evt);
     this.emitResources();
   }
