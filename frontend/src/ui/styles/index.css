@@ -1,1 +1,18 @@
 @import "tailwindcss";
+:root{--navy:#0b1026;--cyan:#38e8ff;--blue:#4d7cff;--orange:#ff8a3d;--yellow:#ffd166;--red:#ff4d6d;--green:#4ade80}
+.scene{background:radial-gradient(ellipse at 50% 110%,#1d2b64,var(--navy) 65%);overflow:hidden}
+.panel{background:rgb(14 20 44/.88);border-radius:18px;box-shadow:0 8px 30px #0008,inset 0 1px #ffffff1a}
+.btn{font-weight:800;letter-spacing:.14em;border-radius:999px;padding:13px 34px;cursor:pointer;transition:transform .15s,filter .15s}
+.btn:hover{transform:translateY(-3px);filter:brightness(1.15)}.btn:active{transform:translateY(1px)}
+.btn-go{background:var(--cyan);color:var(--navy);box-shadow:0 5px 0 #1791a8,0 0 30px #38e8ff66}
+.btn-alt{background:#ffffff14;color:#fff}
+.key{display:inline-block;min-width:26px;padding:2px 7px;margin:0 2px;border-radius:6px;background:#eef;color:var(--navy);font:700 12px monospace;box-shadow:0 3px 0 #889}
+.title{font-size:84px;line-height:.9;font-weight:900;font-style:italic;text-shadow:0 5px 0 #16204d,0 0 30px currentColor}
+.pop{animation:pop .4s ease-out}.flash{animation:flash .7s}.urgent{animation:pulse2 .6s infinite}
+.car{position:absolute;height:5px;width:46px;border-radius:9px;background:currentColor;box-shadow:0 0 14px currentColor;animation:drive linear infinite}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.92)}}
+@keyframes flash{0%{color:var(--red);transform:scale(1.35)}}
+@keyframes pulse2{50%{transform:scale(1.09)}}
+@keyframes drive{from{left:-60px}to{left:860px}}
+@keyframes fill{from{width:0}to{width:100%}}
+@media (prefers-reduced-motion:reduce){.pop,.flash,.urgent,.car{animation:none}}

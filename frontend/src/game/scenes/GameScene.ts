@@ -34,6 +34,7 @@ export class GameScene extends Phaser.Scene {
   private player!: Phaser.Physics.Arcade.Sprite;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: { up: Phaser.Input.Keyboard.Key; down: Phaser.Input.Keyboard.Key; left: Phaser.Input.Keyboard.Key; right: Phaser.Input.Keyboard.Key };
+  private keyE!: Phaser.Input.Keyboard.Key;
 
   // Map objects
   private stopSprites: Phaser.GameObjects.Sprite[] = [];
@@ -53,6 +54,7 @@ export class GameScene extends Phaser.Scene {
   private boarding = false;
   private boardingBar!: Phaser.GameObjects.Rectangle;
   private boardingProgress = 0;
+  private promptId = '';
 
   // HUD (minimal in-scene text — React handles the main HUD)
   private interactHint!: Phaser.GameObjects.Text;
@@ -109,6 +111,8 @@ export class GameScene extends Phaser.Scene {
     this.add.tileSprite(0, 212, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
     this.add.tileSprite(0, 356, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
 
+    this.decorate();
+
     // Buildings (static physics bodies = collision walls)
     this.buildings = this.physics.add.staticGroup();
 
@@ -129,6 +133,7 @@ export class GameScene extends Phaser.Scene {
       const key = w > 64 ? 'building_lg' : 'building';
       const b   = this.buildings.create(x + w / 2, y + h / 2, key) as Phaser.Physics.Arcade.Sprite;
       b.setDisplaySize(w, h).refreshBody();
+      b.setTint([0xffffff, 0xc9d6ff, 0xffd9c2][(x + y) % 3]);
     });
 
     // Peak-hour crowds near the train stations
@@ -139,6 +144,23 @@ export class GameScene extends Phaser.Scene {
     ];
     crowdPositions.forEach(({ x, y }) => {
       this.crowds.create(x, y, 'crowd');
+    });
+  }
+
+  private decorate(): void {
+    const g = this.add.graphics();
+    g.fillStyle(0xffd166, 0.7);
+    for (let x = 4; x < GAME_WIDTH; x += 28) [195, 375].forEach(y => g.fillRect(x, y, 14, 2));
+    for (let y = 4; y < GAME_HEIGHT; y += 28) [195, 575].forEach(x => g.fillRect(x, y, 2, 14));
+    g.fillStyle(0xdde6ff, 0.55);
+    [150, 224, 530, 604].forEach(x => [180, 360].forEach(y => {
+      for (let i = 2; i < 32; i += 8) g.fillRect(x, y + i, 22, 4);
+    }));
+    [[30, 170], [270, 170], [430, 230], [770, 170], [270, 350], [430, 410], [770, 350], [30, 570], [620, 560]].forEach(([x, y]) => {
+      g.fillStyle(0x1f8a70, 1).fillCircle(x, y, 10).fillStyle(0x35b58f, 1).fillCircle(x - 3, y - 3, 5);
+    });
+    [[170, 225], [225, 345], [550, 225], [605, 345], [170, 405], [605, 165]].forEach(([x, y]) => {
+      g.fillStyle(0xffd166, 0.12).fillCircle(x, y, 24).fillStyle(0xffd166, 1).fillCircle(x, y, 3);
     });
   }
 
@@ -154,6 +176,11 @@ export class GameScene extends Phaser.Scene {
       const stressModifier = this.resources.stress > 70 ? 0.4 : 0.6;
       this.player.setMaxVelocity(PLAYER_SPEED * stressModifier);
     });
+
+    // Reset max velocity each frame before the overlap callback may reduce it
+    this.events.on(Phaser.Scenes.Events.PRE_UPDATE, () => {
+      this.player.setMaxVelocity(PLAYER_SPEED);
+    });
   }
 
   private placeStops(): void {
@@ -161,7 +188,7 @@ export class GameScene extends Phaser.Scene {
       const key    = stop.kind === 'train_station' ? 'train_stop' : 'bus_stop';
       const sprite = this.add.sprite(stop.position.x, stop.position.y, key).setDepth(5);
       const label  = this.add.text(stop.position.x, stop.position.y + 30, stop.name, {
-        fontSize: '9px', color: '#ffffff', backgroundColor: '#00000088',
+        fontSize: '10px', color: '#ffffff', backgroundColor: '#0b1026ee', padding: { x: 6, y: 3 },
       }).setOrigin(0.5).setDepth(6);
       this.stopSprites.push(sprite);
       this.stopLabels.push(label);
@@ -171,7 +198,7 @@ export class GameScene extends Phaser.Scene {
   private placeDestination(): void {
     const dest      = DESTINATIONS[this.currentDestIndex];
     this.destSprite = this.add.sprite(dest.position.x, dest.position.y, 'destination').setDepth(5);
-    this.destLabel  = this.add.text(dest.position.x, dest.position.y - 30, `🏁 ${dest.name}`, {
+    this.destLabel  = this.add.text(dest.position.x, dest.position.y < 100 ? dest.position.y + 32 : dest.position.y - 30, `🏁 ${dest.name}`, {
       fontSize: '10px', color: '#ffd700', backgroundColor: '#00000099',
     }).setOrigin(0.5).setDepth(6);
 
@@ -186,9 +213,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setupBoardingUI(): void {
-    // Boarding progress bar (hidden until player boards)
-    this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT - 20, 200, 14, 0x333355)
-      .setOrigin(0.5, 0.5).setDepth(19);
+    // Progress is drawn by the React HUD
     this.boardingBar = this.add.rectangle(GAME_WIDTH / 2 - 100, GAME_HEIGHT - 20, 0, 12, 0x00d4ff)
       .setOrigin(0, 0.5).setDepth(20).setVisible(false);
 
@@ -208,6 +233,7 @@ export class GameScene extends Phaser.Scene {
       left:  this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.A),
       right: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
     };
+    this.keyE = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.E);
   }
 
   // ── Journey lifecycle ──────────────────────────────────────────────────────
@@ -219,7 +245,9 @@ export class GameScene extends Phaser.Scene {
       money:         STARTING_MONEY,
       stress:        STARTING_STRESS,
     };
-    this.journeyStartTime = this.time.now;
+    this.journeyStartTime = this.game.loop.time;
+    this.promptId = '';
+    this.game.events.emit('destination', dest);
 
     this.timerEvent = this.time.addEvent({
       delay:    1000,
@@ -233,7 +261,9 @@ export class GameScene extends Phaser.Scene {
 
   private restartJourney(): void {
     this.currentDestIndex = (this.currentDestIndex + 1) % DESTINATIONS.length;
-    this.timerEvent?.destroy();
+    this.time.removeAllEvents();
+    this.tweens.killAll();
+    this.input.keyboard!.resetKeys();
     this.destSprite?.destroy();
     this.destLabel?.destroy();
     this.player.setPosition(GAME_WIDTH / 2, GAME_HEIGHT / 2);
@@ -266,7 +296,7 @@ export class GameScene extends Phaser.Scene {
     this.boarding = false;
     this.boardingBar.setVisible(false);
 
-    const elapsed   = (this.time.now - this.journeyStartTime) / 1000;
+    const elapsed   = (this.game.loop.time - this.journeyStartTime) / 1000;
     const dest      = DESTINATIONS[this.currentDestIndex];
     const timePct   = Math.max(0, this.resources.timeRemaining / dest.deadline);
     const moneyPct  = this.resources.money / STARTING_MONEY;
@@ -315,7 +345,6 @@ export class GameScene extends Phaser.Scene {
                     : 1.0;
 
     this.player.setVelocity(vx * stressMod, vy * stressMod);
-    this.player.setMaxVelocity(speed);
   }
 
   // ── Stop proximity & boarding ──────────────────────────────────────────────
@@ -340,25 +369,38 @@ export class GameScene extends Phaser.Scene {
       const hint = disrupted
         ? `⚠ ${stop.name} disrupted! Press E to board anyway`
         : `Press E to board at ${stop.name}`;
-      this.interactHint.setText(hint);
+      this.interactHint.setText(hint).setVisible(false);
+      this.showPrompt(stop);
 
-      if (Phaser.Input.Keyboard.JustDown(this.input.keyboard!.addKey('E'))) {
+      if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
         this.startBoarding(stop);
       }
     } else {
-      this.interactHint.setText('');
+      this.showPrompt(null);
     }
   }
 
+  private showPrompt(stop: TransitStop | null): void {
+    if ((stop?.id ?? '') === this.promptId) return;
+    this.promptId = stop?.id ?? '';
+    this.game.events.emit('prompt', stop && this.stopInfo(stop));
+  }
+
+  private stopInfo(stop: TransitStop) {
+    const type = stop.options[0];
+    const { cost, waitTime } = TRANSPORT_DEFAULTS[type];
+    return { name: stop.name, type, cost, wait: waitTime };
+  }
+
   private startBoarding(stop: TransitStop): void {
-    if (this.resources.money <= 0 && stop.kind !== 'bus_stop') return;
+    if (this.resources.money <= 0 && stop.kind === 'train_station') return;
 
     const type    = stop.options[0] as TransportType;
     const config  = (TRANSPORT_DEFAULTS as unknown as Record<string, { cost: number; duration: number; waitTime: number; reliability: number }>)[type];
     const cost    = config.cost;
 
     if (this.resources.money < cost) {
-      this.interactHint.setText('Not enough money! Walk instead.');
+      this.game.events.emit('notice', 'Not enough money. Walk instead.', false);
       return;
     }
 
@@ -368,7 +410,7 @@ export class GameScene extends Phaser.Scene {
     this.player.setVelocity(0, 0);
 
     this.game.events.emit(EVT_BOARDING, { stop, type });
-    this.boardingBar.setSize(0, 12).setVisible(true);
+    this.game.events.emit('boarding-start', this.stopInfo(stop));
 
     // Add stress from waiting
     this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_WAIT_SECOND * config.waitTime);
@@ -405,6 +447,9 @@ export class GameScene extends Phaser.Scene {
     this.boardingBar.setVisible(false);
     this.boardingProgress = 0;
     this.player.setMaxVelocity(PLAYER_SPEED);
+    this.game.events.emit('boarding-start', null);
+    this.game.events.emit('notice', `✓ Arrived by ${type}`, true);
+    this.cameras.main.flash(300, 56, 232, 255);
   }
 
   // ── Destination check ──────────────────────────────────────────────────────

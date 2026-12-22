@@ -6,7 +6,7 @@ import {
   EVT_JOURNEY_COMPLETE,
   EVT_DISRUPTION,
 } from './game/scenes/GameScene';
-import HUD           from './ui/components/HUD';
+import HUD, { type StopInfo, type Notice } from './ui/components/HUD';
 import MainMenu      from './ui/screens/MainMenu';
 import ResultsScreen from './ui/screens/ResultsScreen';
 import type { Resources, TransitEvent, JourneyResult } from './shared/types';
@@ -33,6 +33,18 @@ export default function App() {
   const [result,      setResult]      = useState<JourneyResult | null>(null);
   const [destName,    setDestName]    = useState('City Office');
 
+  const [deadline, setDeadline] = useState(120);
+  const [prompt, setPrompt] = useState<StopInfo | null>(null);
+  const [boarding, setBoarding] = useState<StopInfo | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const fit = () => setScale(Math.min(1, window.innerWidth / 800, window.innerHeight / 600));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+
   const gameRef     = useRef<Phaser.Game | null>(null);
   const disruptRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -47,6 +59,17 @@ export default function App() {
       const game = new Phaser.Game(gameConfig);
       gameRef.current = game;
 
+      game.events.on('destination', (d: { name: string; deadline: number }) => {
+        setDestName(d.name);
+        setDeadline(d.deadline);
+        setPrompt(null);
+        setBoarding(null);
+        setNotice(null);
+      });
+      game.events.on('prompt', setPrompt);
+      game.events.on('boarding-start', setBoarding);
+      game.events.on('notice', (text: string, good: boolean) => setNotice({ id: Date.now(), text, good }));
+
       game.events.on(EVT_RESOURCES_UPDATE, (r: Resources) => {
         setResources({ ...r });
       });
@@ -54,6 +77,7 @@ export default function App() {
       game.events.on(EVT_JOURNEY_COMPLETE, (r: JourneyResult) => {
         setResult(r);
         setDestName(DESTINATION_NAMES[r.destinationId] ?? r.destinationId);
+        game.scene.pause('GameScene');
         setScreen('results');
       });
 
@@ -70,7 +94,7 @@ export default function App() {
 
   // ── Destroy Phaser when leaving game screen ─────────────────────────────
   useEffect(() => {
-    if (screen !== 'game' && gameRef.current) {
+    if (screen === 'menu' && gameRef.current) {
       gameRef.current.destroy(true);
       gameRef.current = null;
     }
@@ -89,6 +113,7 @@ export default function App() {
     setResult(null);
     setScreen('game');
     // Tell the running Phaser instance to advance to the next journey
+    gameRef.current?.scene.resume('GameScene');
     gameRef.current?.events.emit('restart-journey');
   }
 
@@ -99,7 +124,7 @@ export default function App() {
   // ── Render ───────────────────────────────────────────────────────────────
   return (
     <div className="flex items-center justify-center w-screen h-screen bg-black overflow-hidden">
-      <div className="relative" style={{ width: 800, height: 600 }}>
+      <div className="relative" style={{ width: 800, height: 600, flexShrink: 0, transform: `scale(${scale})` }}>
 
         {/* Phaser canvas mount point — always in DOM so Phaser can find it */}
         <div
@@ -119,7 +144,11 @@ export default function App() {
           <HUD
             resources={resources}
             disruption={disruption}
-            destinationName={destName || 'City Office'}
+            destinationName={destName}
+            deadline={deadline}
+            prompt={prompt}
+            boarding={boarding}
+            notice={notice}
           />
         )}
 

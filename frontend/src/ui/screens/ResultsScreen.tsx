@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { JourneyResult } from '../../shared/types';
 
 interface ResultsScreenProps {
@@ -12,11 +13,24 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
   const mins = Math.floor(durationSeconds / 60);
   const secs = Math.floor(durationSeconds % 60);
 
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    let frame = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / 1200);
+      setShown(Math.round(score * p));
+      if (p < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [score]);
+
   return (
-    <div className="flex flex-col items-center justify-center w-full h-full bg-[#0d0d1a]/95 text-white select-none">
+    <div className="flex flex-col items-center justify-center w-full h-full scene pop text-white select-none">
       {/* Result banner */}
-      <div className={`text-5xl font-black mb-2 ${success ? 'text-green-400' : 'text-red-400'}`}>
-        {success ? '✅ ARRIVED!' : '⏰ TIME\'S UP!'}
+      <div className={`title !text-6xl mb-3 ${success ? 'text-[#4ade80]' : 'text-[#ff8a3d]'}`}>
+        {success ? 'ARRIVED!' : 'TIME\'S UP!'}
       </div>
       <p className="text-gray-400 mb-6">
         {success
@@ -26,17 +40,17 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
 
       {/* Score */}
       <div className="text-7xl font-black text-yellow-400 mb-1 drop-shadow-[0_0_20px_rgba(255,215,0,0.5)]">
-        {score}
+        {shown}<span className="text-2xl text-slate-400"> / 100</span>
       </div>
       <p className="text-gray-500 text-sm mb-6">JOURNEY SCORE</p>
 
       {/* Breakdown */}
-      <div className="w-72 mb-6 space-y-2 border border-gray-700 rounded-lg px-6 py-4 bg-white/5">
+      <div className="panel w-96 mb-6 space-y-2 px-6 py-4">
         <p className="text-cyan-300 font-semibold text-sm mb-3 text-center">SCORE BREAKDOWN</p>
 
-        <ScoreRow label="⏱ Time Bonus"      value={breakdown.timeBonus}       max={40} color="cyan" />
-        <ScoreRow label="💰 Money Bonus"     value={breakdown.moneyBonus}      max={20} color="green" />
-        <ScoreRow label="😤 Stress Penalty"  value={-breakdown.stressPenalty}  max={20} color="orange" invert />
+        <ScoreRow label="⏱ Time Bonus"      value={success ? breakdown.timeBonus : 0}       max={40} color="cyan" />
+        <ScoreRow label="💰 Money Bonus"     value={success ? breakdown.moneyBonus : 0}      max={20} color="green" />
+        <ScoreRow label="😌 Calm Bonus"  value={success ? 20 - breakdown.stressPenalty : 0}  max={20} color="orange" />
         <ScoreRow label="🗺 Efficiency"      value={breakdown.efficiencyBonus} max={20} color="yellow" />
 
         <hr className="border-gray-700 my-2" />
@@ -61,13 +75,13 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
       <div className="flex gap-4">
         <button
           onClick={onRestart}
-          className="px-8 py-3 font-bold tracking-wider bg-cyan-500 hover:bg-cyan-400 text-black rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          className="btn btn-go"
         >
           NEXT JOURNEY
         </button>
         <button
           onClick={onMenu}
-          className="px-8 py-3 font-bold tracking-wider border border-gray-600 hover:border-gray-400 text-gray-300 hover:text-white rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          className="btn btn-alt"
         >
           MAIN MENU
         </button>
@@ -77,9 +91,9 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
 }
 
 function ScoreRow({
-  label, value, max, color, invert = false,
+  label, value, max, color,
 }: {
-  label: string; value: number; max: number; color: string; invert?: boolean;
+  label: string; value: number; max: number; color: string;
 }) {
   const colorMap: Record<string, string> = {
     cyan:   'bg-cyan-500',
@@ -95,7 +109,7 @@ function ScoreRow({
       <span className="text-gray-400 w-32 shrink-0">{label}</span>
       <div className="flex-1 h-1.5 bg-gray-800 rounded-full overflow-hidden">
         <div
-          className={`h-full rounded-full ${invert && value < 0 ? 'bg-red-500' : colorMap[color]}`}
+          className={`h-full rounded-full ${colorMap[color]}`}
           style={{ width: `${pct}%` }}
         />
       </div>
