@@ -76,7 +76,8 @@ export class GameScene extends Phaser.Scene {
   private crowds!: Phaser.Physics.Arcade.StaticGroup;
   private pedestrians: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h'|'v'; min: number; max: number }[] = [];
   private dirArrow!: Phaser.GameObjects.Graphics;
-  private trafficCars: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
+  private trafficCars: { sprite: Phaser.GameObjects.Image; speed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
+  private vehicleSprite: Phaser.GameObjects.Image | null = null;
 
   // State
   private resources!: Resources;
@@ -332,6 +333,7 @@ export class GameScene extends Phaser.Scene {
     this.disruptionTimer = null;
     this.boarding        = false;
     this.travelling      = false;
+    if (this.vehicleSprite) { this.vehicleSprite.destroy(); this.vehicleSprite = null; }
     this.trafficCars.forEach(c => c.sprite.destroy());
     this.trafficCars = [];
     this.pedestrians.forEach(p => p.sprite.destroy());
@@ -543,6 +545,12 @@ export class GameScene extends Phaser.Scene {
 
     this.travelling = true;
 
+    // Spawn a vehicle sprite that rides alongside the player
+    const vehicleKey = type === 'train' ? 'train_vehicle' : 'bus_vehicle';
+    this.vehicleSprite = this.add.image(this.player.x, this.player.y - 20, vehicleKey)
+      .setDepth(9)
+      .setAlpha(0.95);
+
     // Total path length to distribute the duration proportionally
     let totalDist = Phaser.Math.Distance.Between(sx, sy, path[0].x, path[0].y);
     for (let i = 1; i < path.length; i++) {
@@ -570,6 +578,14 @@ export class GameScene extends Phaser.Scene {
         y:        wp.y,
         duration: segMs,
         ease:     'Linear',
+        onUpdate: () => {
+          if (this.vehicleSprite) {
+            this.vehicleSprite.setPosition(this.player.x, this.player.y - 20);
+            // Flip vehicle based on direction of travel
+            if (wp.x > prevPos.x) this.vehicleSprite.setFlipX(false);
+            else if (wp.x < prevPos.x) this.vehicleSprite.setFlipX(true);
+          }
+        },
         onComplete: () => runSegment(index + 1),
       });
     };
@@ -584,6 +600,10 @@ export class GameScene extends Phaser.Scene {
     this.boardingProgress = 0;
     this.player.setVelocity(0, 0);
     this.player.setMaxVelocity(PLAYER_SPEED);
+    if (this.vehicleSprite) {
+      this.vehicleSprite.destroy();
+      this.vehicleSprite = null;
+    }
     this.game.events.emit('notice', `✓ Arrived by ${type}`, true);
     this.cameras.main.flash(300, 56, 232, 255);
   }
@@ -652,35 +672,43 @@ export class GameScene extends Phaser.Scene {
   // ── Traffic ────────────────────────────────────────────────────────────────
 
   private spawnTraffic(): void {
-    // Horizontal road lanes at y≈192 and y≈372; vertical at x≈192 and x≈572
     const hCars = [
-      { y: 192, speed:  55, color: 0x38e8ff },
-      { y: 192, speed:  80, color: 0xff8a3d },
-      { y: 192, speed:  40, color: 0xffffff },
-      { y: 372, speed: -65, color: 0xffd166 },
-      { y: 372, speed: -50, color: 0xff4d6d },
-      { y: 372, speed: -90, color: 0x4ade80 },
+      { y: 192, speed:  55, flipX: false },
+      { y: 192, speed:  80, flipX: false },
+      { y: 192, speed:  40, flipX: false },
+      { y: 372, speed: -65, flipX: true  },
+      { y: 372, speed: -50, flipX: true  },
+      { y: 372, speed: -90, flipX: true  },
     ];
-    const vCars = [
-      { x: 192, speed:  60, color: 0x4ade80 },
-      { x: 192, speed:  35, color: 0xffffff },
-      { x: 572, speed: -55, color: 0xc084fc },
-      { x: 572, speed: -80, color: 0xff8a3d },
-    ];
+    // Tints to vary car colours
+    const tints = [0x38e8ff, 0xff8a3d, 0xffd166, 0xff4d6d, 0x4ade80, 0xc084fc, 0xffffff, 0xf87171];
 
-    hCars.forEach(({ y, speed, color }) => {
+    hCars.forEach(({ y, speed, flipX }, i) => {
       const startX = speed > 0
         ? Phaser.Math.Between(-400, -20)
         : Phaser.Math.Between(GAME_WIDTH + 20, GAME_WIDTH + 400);
-      const car = this.add.rectangle(startX, y, 28, 14, color, 0.9).setDepth(4);
+      const car = this.add.image(startX, y, 'car_h')
+        .setDepth(4)
+        .setFlipX(flipX)
+        .setTint(tints[i % tints.length]);
       this.trafficCars.push({ sprite: car, speed, axis: 'h', lane: y, min: -60, max: GAME_WIDTH + 60 });
     });
 
-    vCars.forEach(({ x, speed, color }) => {
+    // Vertical cars — rotate the car_h texture 90°
+    const vCars = [
+      { x: 192, speed:  60 },
+      { x: 192, speed:  35 },
+      { x: 572, speed: -55 },
+      { x: 572, speed: -80 },
+    ];
+    vCars.forEach(({ x, speed }, i) => {
       const startY = speed > 0
         ? Phaser.Math.Between(-400, -20)
         : Phaser.Math.Between(GAME_HEIGHT + 20, GAME_HEIGHT + 400);
-      const car = this.add.rectangle(x, startY, 14, 28, color, 0.9).setDepth(4);
+      const car = this.add.image(x, startY, 'car_h')
+        .setDepth(4)
+        .setAngle(speed > 0 ? 90 : -90)
+        .setTint(tints[(i + 4) % tints.length]);
       this.trafficCars.push({ sprite: car, speed, axis: 'v', lane: x, min: -60, max: GAME_HEIGHT + 60 });
     });
   }
