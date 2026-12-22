@@ -48,10 +48,10 @@ function useBoardingProgress(boarding: StopInfo | null): number {
   return pct;
 }
 
-/** Compact minimap drawn on a canvas element, updated each render. */
+/** Minimap drawn on a canvas element, updated each render. */
 function Minimap({ data }: { data: MinimapData }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const W = 120, H = 90;
+  const W = 200, H = 150;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -59,64 +59,113 @@ function Minimap({ data }: { data: MinimapData }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // Map world → canvas coords
     const sx = (wx: number) => (wx / data.worldW) * W;
     const sy = (wy: number) => (wy / data.worldH) * H;
 
-    // Background
-    ctx.fillStyle = '#0b1120';
+    // ── Background ──────────────────────────────────────────────────────────
+    ctx.fillStyle = '#0a0f1e';
     ctx.fillRect(0, 0, W, H);
 
-    // Rail loop outline
-    ctx.strokeStyle = '#9aa0b0';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(sx(20), sy(20), sx(1560), sy(1160));
+    // ── Rail loop ───────────────────────────────────────────────────────────
+    ctx.strokeStyle = '#6b7a9a';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
+    ctx.strokeRect(sx(20), sy(20), sx(1560) - sx(20), sy(1180) - sy(20));
 
-    // Stops
+    // ── Bus routes — dashed coloured lines connecting stops ─────────────────
+    const routeColors = ['#ff8a3d', '#ffd166'];
+    data.busRoutes.forEach((route, ri) => {
+      if (route.length < 2) return;
+      ctx.strokeStyle = routeColors[ri % routeColors.length];
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx(route[0].x), sy(route[0].y));
+      for (let i = 1; i < route.length; i++) ctx.lineTo(sx(route[i].x), sy(route[i].y));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    // ── Train stations ──────────────────────────────────────────────────────
     data.stops.forEach(s => {
       if (s.kind === 'train_station') {
         ctx.fillStyle = '#e8355a';
+        ctx.strokeStyle = '#ff6080';
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(sx(s.x), sy(s.y), 3, 0, Math.PI * 2);
+        ctx.arc(sx(s.x), sy(s.y), 4, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        ctx.fillStyle = '#ff8a3d';
-        ctx.fillRect(sx(s.x) - 2.5, sy(s.y) - 2.5, 5, 5);
+        ctx.stroke();
       }
     });
 
-    // Destination
+    // ── Bus stops ───────────────────────────────────────────────────────────
+    data.stops.forEach(s => {
+      if (s.kind === 'bus_stop') {
+        ctx.fillStyle = '#ff8a3d';
+        ctx.strokeStyle = '#ffaa66';
+        ctx.lineWidth = 0.8;
+        const bx = sx(s.x) - 3.5, by = sy(s.y) - 3.5;
+        ctx.fillRect(bx, by, 7, 7);
+        ctx.strokeRect(bx, by, 7, 7);
+      }
+    });
+
+    // ── Live buses ──────────────────────────────────────────────────────────
+    data.buses.forEach(b => {
+      // Only draw if within world bounds (some buses spawn offscreen)
+      if (b.x < 0 || b.x > data.worldW || b.y < 0 || b.y > data.worldH) return;
+      ctx.fillStyle = '#ffdd88';
+      ctx.strokeStyle = '#ff8a3d';
+      ctx.lineWidth = 1;
+      const bx = sx(b.x), by = sy(b.y);
+      // Small rectangle oriented horizontally
+      ctx.fillRect(bx - 4, by - 2, 8, 4);
+      ctx.strokeRect(bx - 4, by - 2, 8, 4);
+    });
+
+    // ── Destination ─────────────────────────────────────────────────────────
     ctx.fillStyle = '#ffd166';
+    ctx.strokeStyle = '#fff0a0';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx(data.dx), sy(data.dy), 4, 0, Math.PI * 2);
+    ctx.arc(sx(data.dx), sy(data.dy), 5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#0b1120';
+    ctx.stroke();
+    // Inner dot
+    ctx.fillStyle = '#0a0f1e';
     ctx.beginPath();
-    ctx.arc(sx(data.dx), sy(data.dy), 1.5, 0, Math.PI * 2);
+    ctx.arc(sx(data.dx), sy(data.dy), 2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Player — bright cyan dot with pulse ring
+    // ── Player ──────────────────────────────────────────────────────────────
     ctx.strokeStyle = '#38e8ff';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx(data.px), sy(data.py), 4, 0, Math.PI * 2);
+    ctx.arc(sx(data.px), sy(data.py), 5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = '#38e8ff';
     ctx.beginPath();
-    ctx.arc(sx(data.px), sy(data.py), 2.5, 0, Math.PI * 2);
+    ctx.arc(sx(data.px), sy(data.py), 3, 0, Math.PI * 2);
     ctx.fill();
   });
 
   return (
     <div style={{
       position: 'absolute', bottom: 72, right: 8,
-      border: '1px solid #38e8ff44', borderRadius: 6,
-      background: '#0b1120cc', padding: 4,
+      border: '1px solid #38e8ff55',
+      borderRadius: 8,
+      background: '#0a0f1eee',
+      padding: '5px 5px 4px',
+      boxShadow: '0 4px 16px #000a',
     }}>
-      <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 2px', letterSpacing: '0.15em', textAlign: 'center' }}>MAP</p>
-      <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 3 }} />
-      <div style={{ display: 'flex', gap: 8, marginTop: 3, justifyContent: 'center' }}>
+      <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 3px', letterSpacing: '0.18em', textAlign: 'center', fontWeight: 600 }}>MAP</p>
+      <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 4 }} />
+      <div style={{ display: 'flex', gap: 7, marginTop: 4, justifyContent: 'center' }}>
         <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
-        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Bus</span>
+        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Bus stop</span>
+        <span style={{ fontSize: 7, color: '#ffdd88' }}>▬ Bus</span>
         <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
         <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
       </div>

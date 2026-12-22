@@ -110,6 +110,8 @@ export interface MinimapData {
   px: number; py: number;          // player position (world coords)
   dx: number; dy: number;          // destination position
   stops: Array<{ x: number; y: number; kind: 'train_station' | 'bus_stop' }>;
+  buses: Array<{ x: number; y: number }>;    // live bus sprite positions
+  busRoutes: Array<Array<{ x: number; y: number }>>;  // route A and B stop sequences
   worldW: number; worldH: number;
 }
 
@@ -367,7 +369,7 @@ export class GameScene extends Phaser.Scene {
     this.player.setDepth(10);
 
     this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
-    this.cameras.main.setZoom(1.5);
+    this.cameras.main.setZoom(3.2);
     this.cameras.main.setBounds(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     this.physics.add.collider(this.player, this.buildings);
@@ -966,10 +968,24 @@ export class GameScene extends Phaser.Scene {
 
   private emitMinimapData(): void {
     const dest = DESTINATIONS[this.currentDestIndex];
+
+    // Collect live bus positions (trafficCars that have scheduled stops = buses)
+    const buses = this.trafficCars
+      .filter(c => c.stops.length > 0)
+      .map(c => ({ x: c.sprite.x, y: c.sprite.y }));
+
+    // Bus route polylines: Route A connects the 3 stops on y≈500; Route B the 1 stop on y≈760
+    const busRoutes = [
+      BUS_STOPS.filter(s => BUS_ROUTE_A.includes(s.id)).map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_B.includes(s.id)).map(s => ({ x: s.position.x, y: s.position.y })),
+    ];
+
     const data: MinimapData = {
       px: this.player.x, py: this.player.y,
       dx: dest.position.x, dy: dest.position.y,
       stops: STOPS.map(s => ({ x: s.position.x, y: s.position.y, kind: s.kind })),
+      buses,
+      busRoutes,
       worldW: GAME_WIDTH, worldH: GAME_HEIGHT,
     };
     this.game.events.emit('minimap-update', data);
