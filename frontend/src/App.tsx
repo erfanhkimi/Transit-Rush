@@ -150,64 +150,49 @@ export default function App() {
 
   // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className="flex items-center justify-center w-screen h-screen bg-[#0b1026] overflow-hidden">
-      <div
-        className="relative"
-        style={{
-          width:  800 * scale,
-          height: 600 * scale,
-          flexShrink: 0,
-        }}
-      >
-        <div
-          style={{
-            width: 800,
-            height: 600,
-            transform: `scale(${scale})`,
-            transformOrigin: 'top left',
-            position: 'absolute',
-            top: 0,
-            left: 0,
-          }}
-        >
+    <div className="flex items-center justify-center w-screen h-screen bg-[#060910] overflow-hidden">
+      {/* Outer wrapper — natural layout size matches the scaled game */}
+      <div style={{ width: 800 * scale, height: 600 * scale, position: 'relative', flexShrink: 0 }}>
+        {/* Inner 800×600 canvas — scaled from top-left */}
+        <div style={{
+          width: 800, height: 600,
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+          position: 'absolute', top: 0, left: 0,
+        }}>
+          {/* Phaser canvas — always mounted, hidden when not on game screen */}
+          <div id="phaser-container" className="absolute inset-0"
+               style={{ display: screen === 'game' ? 'block' : 'none' }} />
 
-        {/* Phaser canvas mount point — always in DOM so Phaser can find it */}
-        <div
-          id="phaser-container"
-          className="absolute inset-0"
-          style={{ display: screen === 'game' ? 'block' : 'none' }}
-        />
+          {screen === 'menu' && (
+            <div className="absolute inset-0">
+              <MainMenu onStart={handleStart} highScore={highScore} />
+            </div>
+          )}
 
-        {/* React overlays */}
-        {screen === 'menu' && (
-          <div className="absolute inset-0">
-            <MainMenu onStart={handleStart} highScore={highScore} />
-          </div>
-        )}
-
-        {screen === 'game' && (
-          <HUD
-            resources={resources}
-            disruption={disruption}
-            destinationName={destName}
-            deadline={deadline}
-            prompt={prompt}
-            boarding={boarding}
-            notice={notice}
-          />
-        )}
-
-        {screen === 'results' && result && (
-          <div className="absolute inset-0">
-            <ResultsScreen
-              result={result}
+          {screen === 'game' && (
+            <HUD
+              resources={resources}
+              disruption={disruption}
               destinationName={destName}
-              highScore={highScore}
-              onRestart={handleRestart}
-              onMenu={handleMenu}
+              deadline={deadline}
+              prompt={prompt}
+              boarding={boarding}
+              notice={notice}
             />
-          </div>
-        )}
+          )}
+
+          {screen === 'results' && result && (
+            <div className="absolute inset-0">
+              <ResultsScreen
+                result={result}
+                destinationName={destName}
+                highScore={highScore}
+                onRestart={handleRestart}
+                onMenu={handleMenu}
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>

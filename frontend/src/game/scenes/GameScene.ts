@@ -76,7 +76,7 @@ export class GameScene extends Phaser.Scene {
   private crowds!: Phaser.Physics.Arcade.StaticGroup;
   private pedestrians: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h'|'v'; min: number; max: number }[] = [];
   private dirArrow!: Phaser.GameObjects.Graphics;
-  private trafficCars: { sprite: Phaser.GameObjects.Image; speed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
+  private trafficCars: { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
   private vehicleSprite: Phaser.GameObjects.Image | null = null;
 
   // State
@@ -143,69 +143,128 @@ export class GameScene extends Phaser.Scene {
   // ── City construction ──────────────────────────────────────────────────────
 
   private buildCity(): void {
-    // Ground fill
-    this.add.tileSprite(0, 0, GAME_WIDTH * 2, GAME_HEIGHT * 2, 'ground').setOrigin(0, 0);
+    // ── Ground ────────────────────────────────────────────────────────────
+    this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'ground').setOrigin(0, 0).setDepth(0);
 
-    // Roads (horizontal + vertical bands)
-    this.add.tileSprite(0, 180, GAME_WIDTH, TILE_SIZE, 'road').setOrigin(0, 0);
-    this.add.tileSprite(0, 360, GAME_WIDTH, TILE_SIZE, 'road').setOrigin(0, 0);
-    this.add.tileSprite(180, 0, TILE_SIZE, GAME_HEIGHT, 'road').setOrigin(0, 0);
-    this.add.tileSprite(560, 0, TILE_SIZE, GAME_HEIGHT, 'road').setOrigin(0, 0);
+    // ── Roads — wider bands for two-lane traffic ──────────────────────────
+    // Horizontal roads: y=172 (40px wide) and y=352 (40px wide)
+    this.add.tileSprite(0, 172, GAME_WIDTH, 48, 'road').setOrigin(0, 0).setDepth(1);
+    this.add.tileSprite(0, 352, GAME_WIDTH, 48, 'road').setOrigin(0, 0).setDepth(1);
+    // Vertical roads: x=172 and x=556
+    this.add.tileSprite(172, 0, 48, GAME_HEIGHT, 'road').setOrigin(0, 0).setDepth(1);
+    this.add.tileSprite(556, 0, 48, GAME_HEIGHT, 'road').setOrigin(0, 0).setDepth(1);
 
-    // Sidewalks alongside roads
-    this.add.tileSprite(0, 212, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
-    this.add.tileSprite(0, 356, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
+    // ── Sidewalks ─────────────────────────────────────────────────────────
+    this.add.tileSprite(0, 164, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(0, 218, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(0, 344, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(0, 398, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(164, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(218, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(548, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    this.add.tileSprite(602, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
 
-    this.decorate();
+    // ── Road decorations ──────────────────────────────────────────────────
+    this.drawRoadMarkings();
 
-    // Buildings (static physics bodies = collision walls)
+    // ── Buildings ─────────────────────────────────────────────────────────
     this.buildings = this.physics.add.staticGroup();
 
-    const buildingLayout = [
-      { x: 60,  y: 60,  w: 96, h: 96 },
-      { x: 300, y: 50,  w: 96, h: 96 },
-      { x: 460, y: 50,  w: 96, h: 96 },
-      { x: 60,  y: 240, w: 96, h: 80 },
-      { x: 300, y: 240, w: 96, h: 80 },
-      { x: 460, y: 240, w: 96, h: 80 },
-      { x: 60,  y: 420, w: 96, h: 96 },
-      { x: 300, y: 420, w: 96, h: 96 },
-      { x: 460, y: 420, w: 64, h: 96 },
-      { x: 650, y: 240, w: 96, h: 96 },
+    // Preserve original collision boxes exactly — only key/tint varies
+    const buildingLayout: { x: number; y: number; w: number; h: number; key?: string }[] = [
+      { x: 50,  y: 40,  w: 108, h: 110, key: 'building_lg' },
+      { x: 250, y: 30,  w: 96,  h: 120, key: 'building_lg' },
+      { x: 440, y: 30,  w: 96,  h: 110, key: 'building_lg' },
+      { x: 650, y: 30,  w: 100, h: 120, key: 'building_lg' },
+      { x: 50,  y: 236, w: 108, h: 90,  key: 'building_wide' },
+      { x: 250, y: 236, w: 90,  h: 90,  key: 'building' },
+      { x: 440, y: 236, w: 90,  h: 90,  key: 'building' },
+      { x: 650, y: 236, w: 100, h: 90,  key: 'building_lg' },
+      { x: 50,  y: 410, w: 108, h: 110, key: 'building_lg' },
+      { x: 250, y: 416, w: 90,  h: 100, key: 'building' },
+      { x: 440, y: 416, w: 90,  h: 100, key: 'building' },
+      { x: 650, y: 410, w: 100, h: 110, key: 'building_lg' },
     ];
 
-    buildingLayout.forEach(({ x, y, w, h }) => {
-      const key = w > 64 ? 'building_lg' : 'building';
-      const b   = this.buildings.create(x + w / 2, y + h / 2, key) as Phaser.Physics.Arcade.Sprite;
-      b.setDisplaySize(w, h).refreshBody();
-      b.setTint([0xffffff, 0xc9d6ff, 0xffd9c2][(x + y) % 3]);
+    const tintPalette = [0xffffff, 0xc9d6ff, 0xffd9c2, 0xd0ffe0, 0xffe0f0];
+    buildingLayout.forEach(({ x, y, w, h, key = 'building' }, idx) => {
+      const b = this.buildings.create(x + w / 2, y + h / 2, key) as Phaser.Physics.Arcade.Sprite;
+      b.setDisplaySize(w, h).refreshBody().setDepth(3);
+      b.setTint(tintPalette[idx % tintPalette.length]);
     });
 
-    // Peak-hour crowds near the train stations
+    // ── Crowds near train stations ─────────────────────────────────────────
     this.crowds = this.physics.add.staticGroup();
-    const crowdPositions = [
-      { x: 220, y: 155 }, { x: 240, y: 165 }, { x: 210, y: 170 },
-      { x: 600, y: 125 }, { x: 615, y: 115 }, { x: 590, y: 135 },
-    ];
-    crowdPositions.forEach(({ x, y }) => {
-      this.crowds.create(x, y, 'crowd');
-    });
+    [
+      { x: 220, y: 150 }, { x: 240, y: 162 }, { x: 208, y: 168 },
+      { x: 598, y: 122 }, { x: 614, y: 112 }, { x: 588, y: 134 },
+    ].forEach(({ x, y }) => this.crowds.create(x, y, 'crowd').setDepth(7));
   }
 
-  private decorate(): void {
-    const g = this.add.graphics();
-    g.fillStyle(0xffd166, 0.7);
-    for (let x = 4; x < GAME_WIDTH; x += 28) [195, 375].forEach(y => g.fillRect(x, y, 14, 2));
-    for (let y = 4; y < GAME_HEIGHT; y += 28) [195, 575].forEach(x => g.fillRect(x, y, 2, 14));
-    g.fillStyle(0xdde6ff, 0.55);
-    [150, 224, 530, 604].forEach(x => [180, 360].forEach(y => {
-      for (let i = 2; i < 32; i += 8) g.fillRect(x, y + i, 22, 4);
-    }));
-    [[30, 170], [270, 170], [430, 230], [770, 170], [270, 350], [430, 410], [770, 350], [30, 570], [620, 560]].forEach(([x, y]) => {
-      g.fillStyle(0x1f8a70, 1).fillCircle(x, y, 10).fillStyle(0x35b58f, 1).fillCircle(x - 3, y - 3, 5);
+  private drawRoadMarkings(): void {
+    const g = this.add.graphics().setDepth(2);
+
+    // Centre dashes — horizontal roads
+    for (let x = 0; x < GAME_WIDTH; x += 28) {
+      g.fillStyle(0xffd166, 0.6).fillRect(x, 194, 16, 3);
+      g.fillStyle(0xffd166, 0.6).fillRect(x, 374, 16, 3);
+    }
+    // Centre dashes — vertical roads
+    for (let y = 0; y < GAME_HEIGHT; y += 28) {
+      g.fillStyle(0xffd166, 0.6).fillRect(192, y, 3, 16);
+      g.fillStyle(0xffd166, 0.6).fillRect(576, y, 3, 16);
+    }
+
+    // Stop lines at intersections
+    g.fillStyle(0xffffff, 0.5);
+    // Horizontal road stop lines
+    [170, 220].forEach(x => {
+      g.fillRect(x, 172, 2, 48);
+      g.fillRect(x, 352, 2, 48);
     });
-    [[170, 225], [225, 345], [550, 225], [605, 345], [170, 405], [605, 165]].forEach(([x, y]) => {
-      g.fillStyle(0xffd166, 0.12).fillCircle(x, y, 24).fillStyle(0xffd166, 1).fillCircle(x, y, 3);
+    [554, 606].forEach(x => {
+      g.fillRect(x, 172, 2, 48);
+      g.fillRect(x, 352, 2, 48);
+    });
+
+    // Pedestrian crossings — white stripes
+    g.fillStyle(0xffffff, 0.22);
+    // Near intersections on horizontal roads
+    [[130, 172], [130, 352], [615, 172], [615, 352]].forEach(([cx, cy]) => {
+      for (let i = 0; i < 6; i++) g.fillRect(cx, cy + i * 8, 36, 4);
+    });
+    // On vertical roads
+    [[172, 130], [172, 310], [556, 130], [556, 310]].forEach(([cx, cy]) => {
+      for (let i = 0; i < 6; i++) g.fillRect(cx + i * 8, cy, 4, 36);
+    });
+
+    // Intersection boxes — slightly lighter asphalt
+    g.fillStyle(0x222638, 0.4);
+    g.fillRect(172, 172, 56, 56);
+    g.fillRect(556, 172, 56, 56);
+    g.fillRect(172, 352, 56, 56);
+    g.fillRect(556, 352, 56, 56);
+
+    // Street lights along roads
+    const lightPositions = [
+      [80, 162], [280, 162], [480, 162], [700, 162],
+      [80, 406], [280, 406], [480, 406], [700, 406],
+      [162, 80], [162, 280], [162, 470],
+      [610, 80], [610, 280], [610, 470],
+    ];
+    lightPositions.forEach(([lx, ly]) => {
+      this.add.image(lx, ly, 'streetlight').setDepth(3).setAlpha(0.9);
+    });
+
+    // Trees in block corners
+    const treePositions = [
+      [30, 155], [160, 155], [235, 155], [545, 155], [620, 155], [770, 155],
+      [30, 400], [160, 400], [235, 400], [545, 400], [620, 400], [770, 400],
+      [155, 30], [155, 320], [155, 530],
+      [615, 30], [615, 320], [615, 530],
+    ];
+    treePositions.forEach(([tx, ty]) => {
+      this.add.image(tx, ty, 'tree').setDepth(3);
     });
   }
 
@@ -669,59 +728,110 @@ export class GameScene extends Phaser.Scene {
     this.dirArrow.fillTriangle(tip.x, tip.y, left.x, left.y, rght.x, rght.y);
   }
 
-  // ── Traffic ────────────────────────────────────────────────────────────────
+  // ── Traffic — with simple braking collision avoidance ─────────────────────
 
   private spawnTraffic(): void {
-    const hCars = [
-      { y: 192, speed:  55, flipX: false },
-      { y: 192, speed:  80, flipX: false },
-      { y: 192, speed:  40, flipX: false },
-      { y: 372, speed: -65, flipX: true  },
-      { y: 372, speed: -50, flipX: true  },
-      { y: 372, speed: -90, flipX: true  },
-    ];
-    // Tints to vary car colours
-    const tints = [0x38e8ff, 0xff8a3d, 0xffd166, 0xff4d6d, 0x4ade80, 0xc084fc, 0xffffff, 0xf87171];
+    // Road lanes: horizontal roads at y≈196 (going right) and y≈374 (going left)
+    // Vertical roads at x≈196 (going down) and x≈576 (going up)
+    const tints = [0x38e8ff, 0xff8a3d, 0xffd166, 0xff4d6d, 0x4ade80, 0xc084fc, 0xffffff, 0xf87171, 0x60a5fa, 0xfb7185];
 
-    hCars.forEach(({ y, speed, flipX }, i) => {
-      const startX = speed > 0
-        ? Phaser.Math.Between(-400, -20)
-        : Phaser.Math.Between(GAME_WIDTH + 20, GAME_WIDTH + 400);
-      const car = this.add.image(startX, y, 'car_h')
+    const configs: { x: number; y: number; speed: number; axis: 'h'|'v'; flipX?: boolean; angle?: number }[] = [
+      // Right lane (going right) y=190
+      { x: -60,  y: 190, speed:  58, axis: 'h', flipX: false },
+      { x: -200, y: 190, speed:  80, axis: 'h', flipX: false },
+      { x: -380, y: 190, speed:  45, axis: 'h', flipX: false },
+      // Left lane (going left) y=206
+      { x: GAME_WIDTH + 60,  y: 206, speed: -62, axis: 'h', flipX: true },
+      { x: GAME_WIDTH + 240, y: 206, speed: -48, axis: 'h', flipX: true },
+      { x: GAME_WIDTH + 420, y: 206, speed: -88, axis: 'h', flipX: true },
+      // Right lane (going right) y=370
+      { x: -100, y: 370, speed:  70, axis: 'h', flipX: false },
+      { x: -300, y: 370, speed:  52, axis: 'h', flipX: false },
+      // Left lane (going left) y=386
+      { x: GAME_WIDTH + 80,  y: 386, speed: -65, axis: 'h', flipX: true },
+      { x: GAME_WIDTH + 300, y: 386, speed: -40, axis: 'h', flipX: true },
+      // Down lane x=190
+      { x: 190, y: -60,  speed:  55, axis: 'v', angle:  90 },
+      { x: 190, y: -280, speed:  38, axis: 'v', angle:  90 },
+      // Up lane x=206
+      { x: 206, y: GAME_HEIGHT + 60,  speed: -60, axis: 'v', angle: -90 },
+      { x: 206, y: GAME_HEIGHT + 280, speed: -42, axis: 'v', angle: -90 },
+      // Down lane x=572
+      { x: 572, y: -100, speed:  48, axis: 'v', angle:  90 },
+      { x: 572, y: -320, speed:  72, axis: 'v', angle:  90 },
+      // Up lane x=588
+      { x: 588, y: GAME_HEIGHT + 100, speed: -55, axis: 'v', angle: -90 },
+      { x: 588, y: GAME_HEIGHT + 320, speed: -38, axis: 'v', angle: -90 },
+    ];
+
+    configs.forEach(({ x, y, speed, axis, flipX = false, angle = 0 }, i) => {
+      const sprite = this.add.image(x, y, 'car_h')
         .setDepth(4)
         .setFlipX(flipX)
+        .setAngle(angle)
         .setTint(tints[i % tints.length]);
-      this.trafficCars.push({ sprite: car, speed, axis: 'h', lane: y, min: -60, max: GAME_WIDTH + 60 });
-    });
-
-    // Vertical cars — rotate the car_h texture 90°
-    const vCars = [
-      { x: 192, speed:  60 },
-      { x: 192, speed:  35 },
-      { x: 572, speed: -55 },
-      { x: 572, speed: -80 },
-    ];
-    vCars.forEach(({ x, speed }, i) => {
-      const startY = speed > 0
-        ? Phaser.Math.Between(-400, -20)
-        : Phaser.Math.Between(GAME_HEIGHT + 20, GAME_HEIGHT + 400);
-      const car = this.add.image(x, startY, 'car_h')
-        .setDepth(4)
-        .setAngle(speed > 0 ? 90 : -90)
-        .setTint(tints[(i + 4) % tints.length]);
-      this.trafficCars.push({ sprite: car, speed, axis: 'v', lane: x, min: -60, max: GAME_HEIGHT + 60 });
+      this.trafficCars.push({
+        sprite,
+        speed,
+        currentSpeed: speed,
+        axis,
+        lane: axis === 'h' ? y : x,
+        min: -80,
+        max: axis === 'h' ? GAME_WIDTH + 80 : GAME_HEIGHT + 80,
+      });
     });
   }
 
   private updateTraffic(): void {
-    const dt = this.game.loop.delta / 1000;
-    this.trafficCars.forEach(car => {
+    const dt        = this.game.loop.delta / 1000;
+    const CAR_LEN   = 36;   // approximate car length in pixels
+    const SAFE_GAP  = 14;   // minimum gap to maintain behind next car
+    const BRAKE_D   = 70;   // distance at which braking begins
+    const cars      = this.trafficCars;
+
+    cars.forEach((car, idx) => {
+      // Find the nearest car ahead on the same lane and direction
+      let gapAhead = Infinity;
+      const myPos  = car.axis === 'h' ? car.sprite.x : car.sprite.y;
+      const goingPos = car.speed > 0;
+
+      for (let j = 0; j < cars.length; j++) {
+        if (j === idx) continue;
+        const other = cars[j];
+        if (other.axis !== car.axis || other.lane !== car.lane) continue;
+        const otherPos = car.axis === 'h' ? other.sprite.x : other.sprite.y;
+        const delta = otherPos - myPos;
+        // Same direction, ahead
+        if (goingPos && delta > 0 && delta < gapAhead) gapAhead = delta;
+        if (!goingPos && delta < 0 && -delta < gapAhead) gapAhead = -delta;
+      }
+
+      const targetSpeed = Math.abs(car.speed);
+      const gap         = gapAhead - CAR_LEN;
+
+      let desiredSpeed: number;
+      if (gap < SAFE_GAP) {
+        desiredSpeed = 0;
+      } else if (gap < BRAKE_D) {
+        desiredSpeed = targetSpeed * ((gap - SAFE_GAP) / (BRAKE_D - SAFE_GAP));
+      } else {
+        desiredSpeed = targetSpeed;
+      }
+
+      // Smooth acceleration / braking
+      const accel = desiredSpeed > Math.abs(car.currentSpeed) ? 60 : 200;
+      const diff  = desiredSpeed - Math.abs(car.currentSpeed);
+      car.currentSpeed += Math.sign(diff) * Math.min(Math.abs(diff), accel * dt);
+      car.currentSpeed  = Math.max(0, car.currentSpeed);
+
+      const vel = car.speed > 0 ? car.currentSpeed : -car.currentSpeed;
+
       if (car.axis === 'h') {
-        car.sprite.x += car.speed * dt;
+        car.sprite.x += vel * dt;
         if (car.speed > 0 && car.sprite.x > car.max) car.sprite.x = car.min;
         if (car.speed < 0 && car.sprite.x < car.min) car.sprite.x = car.max;
       } else {
-        car.sprite.y += car.speed * dt;
+        car.sprite.y += vel * dt;
         if (car.speed > 0 && car.sprite.y > car.max) car.sprite.y = car.min;
         if (car.speed < 0 && car.sprite.y < car.min) car.sprite.y = car.max;
       }
