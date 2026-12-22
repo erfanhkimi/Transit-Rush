@@ -53,7 +53,7 @@ export const AI_CACHE_TTL_MS = 30_000;
 // ---------------------------------------------------------------------------
 // Phaser / rendering
 // ---------------------------------------------------------------------------
-export const GAME_WIDTH  = 800;
-export const GAME_HEIGHT = 600;
+export const GAME_WIDTH  = 1600;
+export const GAME_HEIGHT = 1200;
 export const TILE_SIZE   = 32;
 export const PLAYER_SPEED = 160; // pixels per second

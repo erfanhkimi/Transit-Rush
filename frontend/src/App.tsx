@@ -5,6 +5,7 @@ import {
   EVT_RESOURCES_UPDATE,
   EVT_JOURNEY_COMPLETE,
   EVT_DISRUPTION,
+  type MinimapData,
 } from './game/scenes/GameScene';
 import HUD, { type StopInfo, type Notice } from './ui/components/HUD';
 import MainMenu      from './ui/screens/MainMenu';
@@ -42,8 +43,9 @@ export default function App() {
   const [boarding, setBoarding] = useState<StopInfo | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [scale, setScale] = useState(1);
+  const [minimap, setMinimap] = useState<MinimapData | null>(null);
   useEffect(() => {
-    const fit = () => setScale(Math.min(window.innerWidth / 800, window.innerHeight / 600));
+    const fit = () => setScale(Math.min(window.innerWidth / 1600, window.innerHeight / 1200));
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
@@ -76,6 +78,10 @@ export default function App() {
       game.events.on('prompt', setPrompt);
       game.events.on('boarding-start', setBoarding);
       game.events.on('notice', (text: string, good: boolean) => setNotice({ id: Date.now(), text, good }));
+
+      game.events.on('minimap-update', (data: MinimapData) => {
+        setMinimap(data);
+      });
 
       game.events.on(EVT_RESOURCES_UPDATE, (r: Resources) => {
         setResources({ ...r });
@@ -157,10 +163,10 @@ export default function App() {
   return (
     <div className="flex items-center justify-center w-screen h-screen bg-[#060910] overflow-hidden">
       {/* Outer wrapper — natural layout size matches the scaled game */}
-      <div style={{ width: 800 * scale, height: 600 * scale, position: 'relative', flexShrink: 0 }}>
-        {/* Inner 800×600 canvas — scaled from top-left */}
+      <div style={{ width: 1600 * scale, height: 1200 * scale, position: 'relative', flexShrink: 0 }}>
+        {/* Inner 1600×1200 canvas — scaled from top-left */}
         <div style={{
-          width: 800, height: 600,
+          width: 1600, height: 1200,
           transform: `scale(${scale})`,
           transformOrigin: 'top left',
           position: 'absolute', top: 0, left: 0,
@@ -184,6 +190,7 @@ export default function App() {
               prompt={prompt}
               boarding={boarding}
               notice={notice}
+              minimap={minimap}
             />
           )}
 

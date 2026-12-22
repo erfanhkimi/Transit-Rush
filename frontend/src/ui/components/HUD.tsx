@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Resources, TransitEvent } from '../../shared/types';
+import type { MinimapData } from '../../game/scenes/GameScene';
 
-export interface StopInfo { name: string; type: string; cost: number; wait: number; to: string; riding?: boolean }
-export interface Notice   { id: number; text: string; good: boolean }
+export interface StopInfo {
+  name: string; type: string; cost: number; wait: number; to: string;
+  riding?: boolean;
+  exitAvailable?: boolean;
+  exitAt?: string;
+}
+export interface Notice { id: number; text: string; good: boolean }
 
 interface HUDProps {
   resources:       Resources;
@@ -12,26 +18,23 @@ interface HUDProps {
   prompt:          StopInfo | null;
   boarding:        StopInfo | null;
   notice:          Notice | null;
+  minimap:         MinimapData | null;
 }
 
 const transportIcon = (t: string) => ({ walk: '🚶', bus: '🚌', train: '🚆' }[t] ?? '🚆');
 
-/** rAF-driven boarding progress — survives HUD re-renders every second. */
 function useBoardingProgress(boarding: StopInfo | null): number {
-  const [pct,      setPct]      = useState(0);
-  const startRef   = useRef<number | null>(null);
-  const rafRef     = useRef<number>(0);
+  const [pct, setPct]      = useState(0);
+  const startRef           = useRef<number | null>(null);
+  const rafRef             = useRef<number>(0);
 
   useEffect(() => {
-    if (!boarding) {
-      setPct(0);
-      startRef.current = null;
-      cancelAnimationFrame(rafRef.current);
-      return;
+    if (!boarding || boarding.riding) {
+      setPct(0); startRef.current = null;
+      cancelAnimationFrame(rafRef.current); return;
     }
     const durationMs = boarding.wait * 1000;
     startRef.current = null;
-
     const step = (now: number) => {
       if (startRef.current === null) startRef.current = now;
       const elapsed = now - startRef.current;
@@ -45,9 +48,85 @@ function useBoardingProgress(boarding: StopInfo | null): number {
   return pct;
 }
 
+/** Compact minimap drawn on a canvas element, updated each render. */
+function Minimap({ data }: { data: MinimapData }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const W = 120, H = 90;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const sx = (wx: number) => (wx / data.worldW) * W;
+    const sy = (wy: number) => (wy / data.worldH) * H;
+
+    // Background
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, W, H);
+
+    // Rail loop outline
+    ctx.strokeStyle = '#9aa0b0';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx(20), sy(20), sx(1560), sy(1160));
+
+    // Stops
+    data.stops.forEach(s => {
+      if (s.kind === 'train_station') {
+        ctx.fillStyle = '#e8355a';
+        ctx.beginPath();
+        ctx.arc(sx(s.x), sy(s.y), 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#ff8a3d';
+        ctx.fillRect(sx(s.x) - 2.5, sy(s.y) - 2.5, 5, 5);
+      }
+    });
+
+    // Destination
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(sx(data.dx), sy(data.dy), 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0b1120';
+    ctx.beginPath();
+    ctx.arc(sx(data.dx), sy(data.dy), 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Player — bright cyan dot with pulse ring
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sx(data.px), sy(data.py), 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#38e8ff';
+    ctx.beginPath();
+    ctx.arc(sx(data.px), sy(data.py), 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  return (
+    <div style={{
+      position: 'absolute', bottom: 72, right: 8,
+      border: '1px solid #38e8ff44', borderRadius: 6,
+      background: '#0b1120cc', padding: 4,
+    }}>
+      <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 2px', letterSpacing: '0.15em', textAlign: 'center' }}>MAP</p>
+      <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 3 }} />
+      <div style={{ display: 'flex', gap: 8, marginTop: 3, justifyContent: 'center' }}>
+        <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
+        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Bus</span>
+        <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
+        <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
+      </div>
+    </div>
+  );
+}
+
 export default function HUD({
   resources, disruption, destinationName, deadline,
-  prompt, boarding, notice,
+  prompt, boarding, notice, minimap,
 }: HUDProps) {
   const { timeRemaining: t, money, stress } = resources;
 
@@ -63,37 +142,31 @@ export default function HUD({
   }, [notice]);
 
   const boardingPct = useBoardingProgress(boarding);
+  void boardingPct; // used implicitly to trigger re-render for progress bar
 
   const kind      = disruption ? String(disruption.event) : '';
-  const alertIcon = /bus/i.test(kind)   ? '🚌'
-                  : /crowd/i.test(kind) ? '👥'
-                  : /train/i.test(kind) ? '🚆'
-                  : '⚠️';
+  const alertIcon = /bus/i.test(kind) ? '🚌' : /crowd/i.test(kind) ? '👥' : /train/i.test(kind) ? '🚆' : '⚠️';
 
   const card = boarding ?? prompt;
 
   return (
     <div className="absolute inset-0 z-10 pointer-events-none select-none text-white">
 
-      {/* ── Top bar: destination | timer | resources ──────────────────── */}
+      {/* ── Top bar ───────────────────────────────────────────────────── */}
       <div className="absolute top-0 inset-x-0 flex items-start justify-between px-2 pt-2 gap-2">
 
-        {/* Destination */}
         <div className="panel px-3 py-1.5 min-w-[140px]">
           <p className="text-[9px] tracking-[.2em] text-slate-400 uppercase mb-0.5">Destination</p>
           <p className="font-bold text-sm text-[#ffd166] leading-tight">🏁 {destinationName}</p>
         </div>
 
-        {/* Timer ring */}
         <div className={`relative w-16 h-16 rounded-full bg-[#080d1ee0] flex-shrink-0 ${t <= 20 ? 'urgent' : ''}`}
              style={{ boxShadow: `0 0 0 2px ${timeColour}22, 0 4px 20px #0005` }}>
           <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90">
-            <circle cx="18" cy="18" r="14.5" fill="none" strokeWidth="2.5"
-                    stroke="#ffffff0f" />
+            <circle cx="18" cy="18" r="14.5" fill="none" strokeWidth="2.5" stroke="#ffffff0f" />
             <circle cx="18" cy="18" r="14.5" fill="none" strokeWidth="2.5"
                     stroke={timeColour} pathLength="100"
-                    strokeDasharray={`${timePct} 100`}
-                    strokeLinecap="round" />
+                    strokeDasharray={`${timePct} 100`} strokeLinecap="round" />
           </svg>
           <span className="absolute inset-0 flex items-center justify-center font-mono font-bold text-base"
                 style={{ color: timeColour }}>
@@ -101,7 +174,6 @@ export default function HUD({
           </span>
         </div>
 
-        {/* Money + stress */}
         <div className="panel px-3 py-1.5 min-w-[140px]">
           <p className="flex justify-between items-center font-bold text-sm mb-1">
             <span className="text-slate-300">🪙 Money</span>
@@ -143,10 +215,10 @@ export default function HUD({
         </div>
       )}
 
-      {/* ── Transport card: boarding or approach prompt ───────────────── */}
+      {/* ── Transport card ────────────────────────────────────────────── */}
       {card && (
-        <div className="panel pop absolute bottom-3 left-1/2 -translate-x-1/2 w-72 px-4 py-3">
-          <div className="flex justify-between items-center mb-2">
+        <div className="panel pop absolute bottom-3 left-1/2 -translate-x-1/2 w-80 px-4 py-3">
+          <div className="flex justify-between items-center mb-1.5">
             <span className="font-bold text-sm">
               {transportIcon(card.type)} {card.name}
             </span>
@@ -155,13 +227,37 @@ export default function HUD({
             </span>
           </div>
 
-          <p className="text-sm text-slate-300">
-            {boarding
-              ? boarding.riding ? `On board. Next stop: ${boarding.to}` : `Waiting for the next ${boarding.type}. Step away to cancel.`
-              : <>Press <span className="key">E</span> for {card.to}</>}
-          </p>
+          {boarding ? (
+            boarding.riding ? (
+              boarding.exitAvailable ? (
+                <p className="text-sm text-[#4ade80]">
+                  Stopped at <b>{boarding.exitAt}</b> — press <span className="key">E</span> to get off
+                </p>
+              ) : (
+                <p className="text-sm text-slate-300">On board — next stop: {boarding.to}</p>
+              )
+            ) : (
+              <>
+                <p className="text-sm text-slate-300 mb-1.5">
+                  Waiting for the next {boarding.type}. Step away to cancel.
+                </p>
+                <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+                  <div className="h-full bg-[#38e8ff] rounded-full transition-none"
+                       style={{ width: `${boardingPct * 100}%` }} />
+                </div>
+              </>
+            )
+          ) : (
+            <p className="text-sm text-slate-300">
+              Press <span className="key">E</span> to board → {card.to}
+            </p>
+          )}
         </div>
       )}
+
+      {/* ── Minimap ───────────────────────────────────────────────────── */}
+      {minimap && <Minimap data={minimap} />}
+
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import {
-  GAME_WIDTH, GAME_HEIGHT, PLAYER_SPEED, TILE_SIZE,
+  GAME_WIDTH, GAME_HEIGHT, PLAYER_SPEED,
   STARTING_MONEY, STARTING_STRESS,
   STRESS_PER_WAIT_SECOND, STRESS_PER_DISRUPTION,
   TRANSPORT_DEFAULTS,
@@ -14,68 +14,104 @@ export const EVT_RESOURCES_UPDATE = 'resources-update';
 export const EVT_JOURNEY_COMPLETE  = 'journey-complete';
 export const EVT_DISRUPTION        = 'disruption';
 
-// ─── Fallback disruption pool (fires when no AI response is available) ───────
+// ─── Fallback disruption pool ────────────────────────────────────────────────
 const FALLBACK_EVENTS: TransitEvent[] = [
-  {
-    event: 'train_delay', stationId: 'central', duration: 15, severity: 'low',
-    reason: 'Signal fault at Central Station. Trains running 15 s late.',
-  },
-  {
-    event: 'crowd_surge', stationId: 'central', duration: 0, severity: 'medium',
-    reason: 'Rush-hour crowd surge near Central Station. Expect delays.',
-  },
-  {
-    event: 'bus_delay', stationId: 'market', duration: 10, severity: 'low',
-    reason: 'Market Bus Stop is running behind schedule.',
-    alternative: 'train',
-  },
-  {
-    event: 'station_congestion', stationId: 'north', duration: 0, severity: 'medium',
-    reason: 'North Terminal is congested. Movement is slower.',
-  },
-  {
-    event: 'service_cancelled', stationId: 'east', duration: 20, severity: 'high',
-    reason: 'East Bus service cancelled. Find an alternative route.',
-    alternative: 'train',
-  },
-  {
-    event: 'route_disruption', stationId: 'market', duration: 15, severity: 'medium',
-    reason: 'Road works near Market Bus Stop causing disruption.',
-    alternative: 'train',
-  },
+  { event: 'train_delay',       stationId: 'central',  duration: 15, severity: 'low',    reason: 'Signal fault at Central Station. Trains running 15 s late.' },
+  { event: 'crowd_surge',       stationId: 'central',  duration: 0,  severity: 'medium', reason: 'Rush-hour crowd surge near Central Station. Expect delays.' },
+  { event: 'bus_delay',         stationId: 'market',   duration: 10, severity: 'low',    reason: 'Market Bus Stop is running behind schedule.', alternative: 'train' },
+  { event: 'station_congestion',stationId: 'north',    duration: 0,  severity: 'medium', reason: 'North Terminal is congested. Movement is slower.' },
+  { event: 'service_cancelled', stationId: 'east',     duration: 20, severity: 'high',   reason: 'East Bus service cancelled. Find an alternative route.', alternative: 'train' },
+  { event: 'route_disruption',  stationId: 'market',   duration: 15, severity: 'medium', reason: 'Road works near Market Bus Stop causing disruption.', alternative: 'train' },
 ];
 
-// ─── Road geometry constants (must match buildCity road positions) ────────────
-const ROAD_H1_Y   = 196;   // centre of horizontal road 1 (right lane)
-const ROAD_H1_Y2  = 206;   // centre of horizontal road 1 (left lane)
-const ROAD_H2_Y   = 372;   // centre of horizontal road 2 (right lane)
-const ROAD_H2_Y2  = 382;   // centre of horizontal road 2 (left lane)
-const ROAD_V1_X   = 190;   // centre of vertical road 1 (down lane)
-const ROAD_V1_X2  = 202;   // centre of vertical road 1 (up lane)
-const ROAD_V2_X   = 572;   // centre of vertical road 2 (down lane)
-const ROAD_V2_X2  = 584;   // centre of vertical road 2 (up lane)
+// ─── Road-centre constants for the expanded 1600×1200 city ──────────────────
+//
+//  Horizontal roads at y = 240, 500, 760 (3 roads, each 48 px wide, two lanes)
+//  Vertical   roads at x = 310, 660, 1010, 1310 (4 roads)
+//
+// Lane centres (vehicles use these):
+const H_ROADS = [240, 500, 760] as const;      // y-centre of each H road band
+const V_ROADS = [310, 660, 1010, 1310] as const;
 
-// ─── City layout ────────────────────────────────────────────────────────────
-const STOPS: TransitStop[] = [
-  { id: 'north',   kind: 'train_station', name: 'North Terminal',  position: { x: 393, y: 42 },  options: ['train'] },
-  { id: 'harbour', kind: 'train_station', name: 'Harbour Station', position: { x: 766, y: 290 }, options: ['train'] },
-  { id: 'park',    kind: 'train_station', name: 'Park Station',    position: { x: 393, y: 546 }, options: ['train'] },
-  { id: 'central', kind: 'train_station', name: 'Central Station', position: { x: 34,  y: 290 }, options: ['train'] },
-  { id: 'market',  kind: 'bus_stop',      name: 'Market Bus Stop', position: { x: 120, y: 400 }, options: ['bus'] },
-  { id: 'east',    kind: 'bus_stop',      name: 'East Bus Stop',   position: { x: 650, y: 420 }, options: ['bus'] },
+// ─── Rail loop for the expanded city ────────────────────────────────────────
+//  Outer rectangle: (20,20) → (1580,1180)
+//  Plus one inner spur through the middle (Market Line).
+//  For simplicity we keep a rectangular perimeter loop, with 6 stations.
+
+const RAIL_LEFT   = 20;
+const RAIL_RIGHT  = 1580;
+const RAIL_TOP    = 20;
+const RAIL_BOTTOM = 1180;
+const RAIL_PERIM  = 2 * ((RAIL_RIGHT - RAIL_LEFT) + (RAIL_BOTTOM - RAIL_TOP));
+// RAIL path object constructed lazily in the class (can't use 'new Phaser.Curves.Path' at module scope before Phaser loads)
+
+// Train stations (must match order of MARKS below)
+// Positions on the rectangular loop, clockwise from top-left:
+//   North: top edge midpoint
+//   East:  right edge midpoint
+//   South: bottom edge midpoint
+//   West:  left edge midpoint
+//   NE:    top-right region
+//   SW:    bottom-left region
+const TRAIN_STATIONS: TransitStop[] = [
+  { id: 'north',   kind: 'train_station', name: 'North Terminal',    position: { x: 530,  y: 20   }, options: ['train'] },
+  { id: 'ne',      kind: 'train_station', name: 'Eastside Junction', position: { x: 1120, y: 20   }, options: ['train'] },
+  { id: 'east',    kind: 'train_station', name: 'Harbour Station',   position: { x: 1580, y: 480  }, options: ['train'] },
+  { id: 'south',   kind: 'train_station', name: 'Park Station',      position: { x: 1050, y: 1180 }, options: ['train'] },
+  { id: 'sw',      kind: 'train_station', name: 'Central Station',   position: { x: 500,  y: 1180 }, options: ['train'] },
+  { id: 'west',    kind: 'train_station', name: 'West Gate',         position: { x: 20,   y: 600  }, options: ['train'] },
 ];
 
-// Rail loop (clockwise). Station marks are distances along it, matching STOPS order.
-const RAIL = new Phaser.Curves.Path(18, 22).lineTo(782, 22).lineTo(782, 570).lineTo(18, 570).lineTo(18, 22);
-const LOOP = 2 * (764 + 548);
-const MARKS = [393 - 18, 764 + 290 - 22, 764 + 548 + (782 - 393), 2 * 764 + 548 + (570 - 290)];
-const TRAIN_SPEED = 150;
+// MARKS: cumulative distance along the loop at each station (clockwise from top-left corner)
+function computeMarks(): number[] {
+  // Segments: top→right, right→bottom, bottom→left, left→top
+  const W = RAIL_RIGHT - RAIL_LEFT;   // 1560
+  const H = RAIL_BOTTOM - RAIL_TOP;   // 1160
+  return [
+    // north  (530-20 from left on top edge)
+    530 - RAIL_LEFT,
+    // ne     (1120-20 from left on top edge)
+    1120 - RAIL_LEFT,
+    // east   (480-20 from top on right edge)
+    W + (480 - RAIL_TOP),
+    // south  (1580-1050 from right on bottom edge, i.e. W+H + (RAIL_RIGHT-1050))
+    W + H + (RAIL_RIGHT - 1050),
+    // sw     (1180-500 from bottom on bottom edge going left, i.e. W+H+(RAIL_RIGHT-500))
+    W + H + (RAIL_RIGHT - 500),
+    // west   (1180-600 from bottom going up on left edge)
+    W + H + W + (RAIL_BOTTOM - 600),
+  ];
+}
+
+const BUS_STOPS: TransitStop[] = [
+  { id: 'market',    kind: 'bus_stop', name: 'Market St',      position: { x: 220,  y: 500  }, options: ['bus'] },
+  { id: 'plaza',     kind: 'bus_stop', name: 'City Plaza',     position: { x: 790,  y: 500  }, options: ['bus'] },
+  { id: 'techpark',  kind: 'bus_stop', name: 'Tech Park',      position: { x: 1140, y: 500  }, options: ['bus'] },
+  { id: 'stadium_s', kind: 'bus_stop', name: 'Stadium Stop',   position: { x: 460,  y: 760  }, options: ['bus'] },
+];
+
+// Bus routes — each route is an ordered list of stop IDs, with x positions on that road
+const BUS_ROUTE_A: string[] = ['market', 'plaza', 'techpark'];        // y≈500 road
+const BUS_ROUTE_B: string[] = ['stadium_s'];                           // y≈760 road (single timed stop)
+
+const STOPS: TransitStop[] = [...TRAIN_STATIONS, ...BUS_STOPS];
 
 const DESTINATIONS: Destination[] = [
-  { id: 'office',  name: 'City Office',    position: { x: 630, y: 80  }, deadline: 120 },
-  { id: 'stadium', name: 'Stadium',        position: { x: 60,  y: 540 }, deadline: 150 },
-  { id: 'airport', name: 'Airport',        position: { x: 740, y: 540 }, deadline: 180 },
+  { id: 'office',  name: 'City Office',    position: { x: 1400, y: 120  }, deadline: 150 },
+  { id: 'stadium', name: 'Stadium',        position: { x: 200,  y: 1050 }, deadline: 180 },
+  { id: 'airport', name: 'Airport',        position: { x: 1450, y: 1050 }, deadline: 200 },
+  { id: 'museum',  name: 'City Museum',    position: { x: 760,  y: 220  }, deadline: 130 },
 ];
+
+const TRAIN_SPEED = 180;
+
+// ─── Minimap data shape (emitted to React) ───────────────────────────────────
+export interface MinimapData {
+  px: number; py: number;          // player position (world coords)
+  dx: number; dy: number;          // destination position
+  stops: Array<{ x: number; y: number; kind: 'train_station' | 'bus_stop' }>;
+  worldW: number; worldH: number;
+}
 
 export class GameScene extends Phaser.Scene {
   // Player
@@ -85,43 +121,57 @@ export class GameScene extends Phaser.Scene {
   private keyE!: Phaser.Input.Keyboard.Key;
 
   // Map objects
-  private stopSprites: Phaser.GameObjects.Sprite[] = [];
-  private stopLabels: Phaser.GameObjects.Text[]    = [];
-  private destSprite!: Phaser.GameObjects.Sprite;
-  private destLabel!: Phaser.GameObjects.Text;
-  private buildings!: Phaser.Physics.Arcade.StaticGroup;
-  private crowds!: Phaser.Physics.Arcade.StaticGroup;
-  private pedestrians: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h'|'v'; min: number; max: number }[] = [];
-  private dirArrow!: Phaser.GameObjects.Graphics;
-  private trafficCars: { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number; length: number; stops: number[]; dwell: number; nextStop: number | null }[] = [];
-  private junctions = Array.from({ length: 4 }, () => new Set<number>());
+  private stopSprites:  Phaser.GameObjects.Sprite[] = [];
+  private stopLabels:   Phaser.GameObjects.Text[]   = [];
+  private destSprite!:  Phaser.GameObjects.Sprite;
+  private destLabel!:   Phaser.GameObjects.Text;
+  private buildings!:   Phaser.Physics.Arcade.StaticGroup;
+  private crowds!:      Phaser.Physics.Arcade.StaticGroup;
+  private pedestrians:  { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h' | 'v'; min: number; max: number }[] = [];
+  private dirArrow!:    Phaser.GameObjects.Graphics;
+  private trafficCars:  { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number; length: number; stops: number[]; dwell: number; nextStop: number | null }[] = [];
+  private junctions:    Set<number>[] = [];
+
+  // Rail
+  private rail!: Phaser.Curves.Path;
+  private marks: number[] = [];
+  private trains: { sprite: Phaser.GameObjects.Image; at: number; dwell: number; station: number }[] = [];
 
   // State
-  private resources!: Resources;
-  private currentDestIndex = 0;
-  private journeyStartTime = 0;
-  private timerEvent!: Phaser.Time.TimerEvent;
-  private disruptionTimer: Phaser.Time.TimerEvent | null = null;
-  private pendingEvent: TransitEvent | null = null;
-  private boarding = false;
-  private waiting: TransitStop | null = null;
-  private riding: Phaser.GameObjects.Image | null = null;
-  private trains: { sprite: Phaser.GameObjects.Image; at: number; dwell: number; station: number }[] = [];
-  private promptId = '';
-  private ended = false;
-  private used = new Set<TransportType>();
-  private waited = 0;
+  private resources!:         Resources;
+  private currentDestIndex =  0;
+  private journeyStartTime =  0;
+  private timerEvent!:        Phaser.Time.TimerEvent;
+  private disruptionTimer:    Phaser.Time.TimerEvent | null = null;
+  private pendingEvent:       TransitEvent | null = null;
+  private boarding =          false;
+  private waiting:            TransitStop | null = null;
+  private riding:             Phaser.GameObjects.Image | null = null;
+  private promptId =          '';
+  private ended =             false;
+  private used =              new Set<TransportType>();
+  private waited =            0;
+  private interactHint!:      Phaser.GameObjects.Text;
 
-  // HUD (minimal in-scene text — React handles the main HUD)
-  private interactHint!: Phaser.GameObjects.Text;
+  // For flexible exit: stations the train is currently at / just left
+  private trainAtStation: number = -1;   // index into TRAIN_STATIONS of current dwell
 
-  constructor() {
-    super({ key: 'GameScene' });
-  }
+  constructor() { super({ key: 'GameScene' }); }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
   create(): void {
+    // Build rail path and marks first (needed by drawRails)
+    this.rail = new Phaser.Curves.Path(RAIL_LEFT, RAIL_TOP)
+      .lineTo(RAIL_RIGHT, RAIL_TOP)
+      .lineTo(RAIL_RIGHT, RAIL_BOTTOM)
+      .lineTo(RAIL_LEFT, RAIL_BOTTOM)
+      .lineTo(RAIL_LEFT, RAIL_TOP);
+    this.marks = computeMarks();
+
+    // Junctions: 3 H-roads × 4 V-roads = 12 boxes
+    this.junctions = Array.from({ length: 12 }, () => new Set<number>());
+
     this.buildCity();
     this.spawnPlayer();
     this.placeStops();
@@ -135,26 +185,18 @@ export class GameScene extends Phaser.Scene {
     this.spawnPedestrians();
     this.setupDirectionArrow();
 
-    // Listen for AI events injected from React
-    this.game.events.on('inject-event', (evt: TransitEvent) => {
-      this.pendingEvent = evt;
-    });
-
-    this.game.events.on('restart-journey', () => {
-      this.restartJourney();
-    });
+    this.game.events.on('inject-event', (evt: TransitEvent) => { this.pendingEvent = evt; });
+    this.game.events.on('restart-journey', () => { this.restartJourney(); });
   }
 
   update(): void {
-    // Traffic and pedestrians always move regardless of boarding state
     this.updateTraffic();
     this.updatePedestrians();
     this.updateDirectionArrow();
-
     this.updateTrains();
     this.updateService();
+    this.emitMinimapData();
     if (this.boarding) return;
-
     this.movePlayer();
     this.checkStopProximity();
     this.checkDestinationReached();
@@ -163,199 +205,188 @@ export class GameScene extends Phaser.Scene {
   // ── City construction ──────────────────────────────────────────────────────
 
   private buildCity(): void {
-    // ── Ground ────────────────────────────────────────────────────────────
+    // Ground
     this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'ground').setOrigin(0, 0).setDepth(0);
 
-    // ── Roads — wider bands for two-lane traffic ──────────────────────────
-    // Horizontal roads: y=172 (40px wide) and y=352 (40px wide)
-    this.add.tileSprite(0, 172, GAME_WIDTH, 48, 'road').setOrigin(0, 0).setDepth(1);
-    this.add.tileSprite(0, 352, GAME_WIDTH, 48, 'road').setOrigin(0, 0).setDepth(1);
-    // Vertical roads: x=172 and x=556
-    this.add.tileSprite(172, 0, 48, GAME_HEIGHT, 'road').setOrigin(0, 0).setDepth(1);
-    this.add.tileSprite(556, 0, 48, GAME_HEIGHT, 'road').setOrigin(0, 0).setDepth(1);
+    // Horizontal roads — 48 px wide bands
+    H_ROADS.forEach(cy => {
+      this.add.tileSprite(0, cy - 24, GAME_WIDTH, 48, 'road').setOrigin(0, 0).setDepth(1);
+      this.add.tileSprite(0, cy - 32, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+      this.add.tileSprite(0, cy + 24, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    });
+    // Vertical roads — 48 px wide
+    V_ROADS.forEach(cx => {
+      this.add.tileSprite(cx - 24, 0, 48, GAME_HEIGHT, 'road').setOrigin(0, 0).setDepth(1);
+      this.add.tileSprite(cx - 32, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
+      this.add.tileSprite(cx + 24, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
+    });
 
-    // ── Sidewalks ─────────────────────────────────────────────────────────
-    this.add.tileSprite(0, 164, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(0, 218, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(0, 344, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(0, 398, GAME_WIDTH, 10, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(164, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(218, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(548, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
-    this.add.tileSprite(602, 0, 10, GAME_HEIGHT, 'sidewalk').setOrigin(0, 0).setDepth(2);
-
-    // ── Road decorations ──────────────────────────────────────────────────
     this.drawRoadMarkings();
     this.drawRails();
 
-    // ── Buildings ─────────────────────────────────────────────────────────
+    // Buildings — populate the 12 city blocks (gaps between roads)
     this.buildings = this.physics.add.staticGroup();
+    this.placeBuildings();
 
-    // Preserve original collision boxes exactly — only key/tint varies
-    const buildingLayout: { x: number; y: number; w: number; h: number; key?: string }[] = [
-      { x: 50,  y: 40,  w: 108, h: 110, key: 'building_lg' },
-      { x: 250, y: 30,  w: 96,  h: 120, key: 'building_lg' },
-      { x: 440, y: 30,  w: 96,  h: 110, key: 'building_lg' },
-      { x: 650, y: 30,  w: 100, h: 120, key: 'building_lg' },
-      { x: 50,  y: 236, w: 108, h: 90,  key: 'building_wide' },
-      { x: 250, y: 236, w: 90,  h: 90,  key: 'building' },
-      { x: 440, y: 236, w: 90,  h: 90,  key: 'building' },
-      { x: 650, y: 236, w: 100, h: 90,  key: 'building_lg' },
-      { x: 50,  y: 410, w: 108, h: 110, key: 'building_lg' },
-      { x: 250, y: 416, w: 90,  h: 100, key: 'building' },
-      { x: 440, y: 416, w: 90,  h: 100, key: 'building' },
-      { x: 650, y: 410, w: 100, h: 110, key: 'building_lg' },
+    // Crowds near stations
+    this.crowds = this.physics.add.staticGroup();
+    this.placeCrowds();
+  }
+
+  private placeBuildings(): void {
+    const tintPalette = [0xffffff, 0xc9d6ff, 0xffd9c2, 0xd0ffe0, 0xffe0f0, 0xe0f0ff];
+
+    // Grid of city blocks — columns between V-roads, rows between H-roads
+    // X ranges: 0-310, 310-660, 660-1010, 1010-1310, 1310-1600  (5 cols, padded by roads)
+    // Y ranges: 0-240, 240-500, 500-760, 760-1200                (4 rows)
+    const blockXs = [0, 310 + 48, 660 + 48, 1010 + 48, 1310 + 48];
+    const blockXe = [310 - 48, 660 - 48, 1010 - 48, 1310 - 48, 1600];
+    const blockYs = [0, 240 + 48, 500 + 48, 760 + 48];
+    const blockYe = [240 - 48, 500 - 48, 760 - 48, 1200];
+
+    const layouts: { dx: number; dy: number; w: number; h: number; key: string }[][] = [
+      // Large buildings top-left of each block, medium bottom-right
+      [{ dx: 0.1, dy: 0.1, w: 0.35, h: 0.5, key: 'building_lg'   }, { dx: 0.5, dy: 0.1,  w: 0.4,  h: 0.4,  key: 'building_lg'   }, { dx: 0.1, dy: 0.55, w: 0.8, h: 0.35, key: 'building_wide' }],
+      [{ dx: 0.1, dy: 0.1, w: 0.35, h: 0.8, key: 'building_lg'   }, { dx: 0.5, dy: 0.05, w: 0.4,  h: 0.45, key: 'building'      }, { dx: 0.5, dy: 0.55, w: 0.4,  h: 0.4,  key: 'building'      }],
+      [{ dx: 0.1, dy: 0.1, w: 0.8,  h: 0.35, key: 'building_wide' }, { dx: 0.1, dy: 0.5, w: 0.35, h: 0.4,  key: 'building'      }, { dx: 0.5, dy: 0.5,  w: 0.4,  h: 0.4,  key: 'building_lg'   }],
     ];
 
-    const tintPalette = [0xffffff, 0xc9d6ff, 0xffd9c2, 0xd0ffe0, 0xffe0f0];
-    buildingLayout.forEach(({ x, y, w, h, key = 'building' }, idx) => {
-      const b = this.buildings.create(x + w / 2, y + h / 2, key) as Phaser.Physics.Arcade.Sprite;
-      b.setDisplaySize(w, h).refreshBody().setDepth(3);
-      b.setTint(tintPalette[idx % tintPalette.length]);
-    });
+    let idx = 0;
+    for (let row = 0; row < blockYs.length; row++) {
+      for (let col = 0; col < blockXs.length; col++) {
+        const bx = blockXs[col], ex = blockXe[col];
+        const by = blockYs[row], ey = blockYe[row];
+        const bw = ex - bx, bh = ey - by;
+        if (bw < 60 || bh < 60) { idx++; continue; }
+        const tpl = layouts[idx % layouts.length];
+        tpl.forEach(({ dx, dy, w, h, key }) => {
+          const wx = Math.round(bx + dx * bw), wy = Math.round(by + dy * bh);
+          const ww = Math.round(w * bw),        wh = Math.round(h * bh);
+          if (ww < 40 || wh < 40) return;
+          const b = this.buildings.create(wx + ww / 2, wy + wh / 2, key) as Phaser.Physics.Arcade.Sprite;
+          b.setDisplaySize(ww, wh).refreshBody().setDepth(3).setTint(tintPalette[idx % tintPalette.length]);
+        });
+        idx++;
+      }
+    }
+  }
 
-    // ── Crowds near train stations ─────────────────────────────────────────
-    this.crowds = this.physics.add.staticGroup();
-    [
-      { x: 58, y: 270 }, { x: 62, y: 310 }, { x: 420, y: 42 }, { x: 368, y: 48 },
-      // Bus stop queues, kept on the pavement
-      { x: 92, y: 404 }, { x: 104, y: 412 }, { x: 146, y: 405 },
-      { x: 622, y: 406 }, { x: 676, y: 404 }, { x: 628, y: 424 },
-    ].forEach(({ x, y }) => this.crowds.create(x, y, 'crowd').setDepth(7).setTint(Phaser.Utils.Array.GetRandom([0xff8fa3, 0x8fd3ff, 0xffd166, 0x9ef0b0])));
+  private placeCrowds(): void {
+    const crowdPositions = [
+      // Near train stations
+      { x: 530,  y: 50  }, { x: 560,  y: 60  },
+      { x: 1120, y: 50  }, { x: 1150, y: 60  },
+      { x: 1570, y: 500 }, { x: 1560, y: 460 },
+      { x: 1050, y: 1165}, { x: 1080, y: 1155},
+      { x: 480,  y: 1165}, { x: 510,  y: 1155},
+      { x: 40,   y: 600 }, { x: 50,   y: 630 },
+      // Near bus stops
+      { x: 240,  y: 505 }, { x: 250,  y: 515 },
+      { x: 800,  y: 505 }, { x: 810,  y: 515 },
+      { x: 1130, y: 505 }, { x: 1120, y: 515 },
+      { x: 460,  y: 765 }, { x: 470,  y: 775 },
+    ];
+    crowdPositions.forEach(({ x, y }) =>
+      this.crowds.create(x, y, 'crowd').setDepth(7)
+        .setTint(Phaser.Utils.Array.GetRandom([0xff8fa3, 0x8fd3ff, 0xffd166, 0x9ef0b0])));
   }
 
   private drawRails(): void {
     const g = this.add.graphics().setDepth(2.5);
-    g.lineStyle(14, 0x3a2f2a).strokeRect(18, 22, 764, 548);
-    g.fillStyle(0x8b6b4a);
-    for (let d = 0; d < LOOP; d += 14) {
-      const p = RAIL.getPoint(d / LOOP);
-      const across = p.y === 22 || p.y === 570;
-      g.fillRect(p.x - (across ? 2 : 9), p.y - (across ? 9 : 2), across ? 4 : 18, across ? 18 : 4);
+    const W = RAIL_RIGHT - RAIL_LEFT;
+    const H = RAIL_BOTTOM - RAIL_TOP;
+    // Rails (two parallel lines 8 px apart)
+    g.lineStyle(3, 0x9aa0b0, 1);
+    g.strokeRect(RAIL_LEFT - 4, RAIL_TOP, W + 8, H);
+    g.strokeRect(RAIL_LEFT + 4, RAIL_TOP, W - 8, H);
+    // Sleepers
+    g.fillStyle(0x8b6b4a, 0.8);
+    const perim = RAIL_PERIM;
+    for (let d = 0; d < perim; d += 20) {
+      const p = this.rail.getPoint(d / perim);
+      const across = Math.abs(p.y - RAIL_TOP) < 2 || Math.abs(p.y - RAIL_BOTTOM) < 2;
+      g.fillRect(p.x - (across ? 2 : 10), p.y - (across ? 10 : 2), across ? 4 : 20, across ? 20 : 4);
     }
-    g.lineStyle(2, 0xd7dde8).strokeRect(13, 17, 774, 558).strokeRect(23, 27, 754, 538);
-  }
-
-  private spawnTrains(): void {
-    this.trains.forEach(t => t.sprite.destroy());
-    this.trains = [0, LOOP / 2].map(at => ({
-      at, dwell: 0, station: -1,
-      sprite: this.add.image(-99, -99, 'train_vehicle').setDisplaySize(46, 18).setDepth(8),
-    }));
-  }
-
-  private updateTrains(): void {
-    const dt = this.game.loop.delta / 1000;
-    this.trains.forEach(t => {
-      if (t.dwell > 0) t.dwell -= dt;
-      else {
-        t.station = -1;
-        const step = TRAIN_SPEED * dt;
-        const hit = MARKS.findIndex(m => { const ahead = (m - t.at + LOOP) % LOOP; return ahead > 0.01 && ahead <= step; });
-        if (hit >= 0) { t.at = MARKS[hit]; t.station = hit; t.dwell = 3; }
-        else t.at = (t.at + step) % LOOP;
-      }
-      const p = RAIL.getPoint(t.at / LOOP);
-      t.sprite.setPosition(p.x, p.y).setAngle(p.y === 22 ? 0 : p.y === 570 ? 180 : p.x === 782 ? 90 : -90).setFlipY(p.y === 570);
-    });
   }
 
   private drawRoadMarkings(): void {
     const g = this.add.graphics().setDepth(2);
-
-    // Centre dashes — horizontal roads
-    for (let x = 0; x < GAME_WIDTH; x += 28) {
-      g.fillStyle(0xffd166, 0.6).fillRect(x, 194, 16, 3);
-      g.fillStyle(0xffd166, 0.6).fillRect(x, 374, 16, 3);
-    }
-    // Centre dashes — vertical roads
-    for (let y = 0; y < GAME_HEIGHT; y += 28) {
-      g.fillStyle(0xffd166, 0.6).fillRect(192, y, 3, 16);
-      g.fillStyle(0xffd166, 0.6).fillRect(576, y, 3, 16);
-    }
-
-    // Stop lines at intersections
-    g.fillStyle(0xffffff, 0.5);
-    // Horizontal road stop lines
-    [170, 220].forEach(x => {
-      g.fillRect(x, 172, 2, 48);
-      g.fillRect(x, 352, 2, 48);
+    // Centre dashes on horizontal roads
+    H_ROADS.forEach(cy => {
+      for (let x = 0; x < GAME_WIDTH; x += 36) {
+        g.fillStyle(0xffd166, 0.6).fillRect(x, cy - 2, 20, 3);
+      }
     });
-    [554, 606].forEach(x => {
-      g.fillRect(x, 172, 2, 48);
-      g.fillRect(x, 352, 2, 48);
+    // Centre dashes on vertical roads
+    V_ROADS.forEach(cx => {
+      for (let y = 0; y < GAME_HEIGHT; y += 36) {
+        g.fillStyle(0xffd166, 0.6).fillRect(cx - 2, y, 3, 20);
+      }
     });
-
-    // Pedestrian crossings — white stripes
-    g.fillStyle(0xffffff, 0.22);
-    // Near intersections on horizontal roads
-    [[130, 172], [130, 352], [615, 172], [615, 352]].forEach(([cx, cy]) => {
-      for (let i = 0; i < 6; i++) g.fillRect(cx, cy + i * 8, 36, 4);
+    // Intersection crosswalk stripes
+    H_ROADS.forEach(cy => {
+      V_ROADS.forEach(cx => {
+        g.fillStyle(0xffffff, 0.15);
+        for (let i = 0; i < 6; i++) {
+          g.fillRect(cx - 60 + i * 10, cy - 24, 6, 48);
+          g.fillRect(cx - 24, cy - 60 + i * 10, 48, 6);
+        }
+        // Intersection box
+        g.fillStyle(0x222638, 0.3).fillRect(cx - 24, cy - 24, 48, 48);
+      });
     });
-    // On vertical roads
-    [[172, 130], [172, 310], [556, 130], [556, 310]].forEach(([cx, cy]) => {
-      for (let i = 0; i < 6; i++) g.fillRect(cx + i * 8, cy, 4, 36);
+    // Street lights
+    H_ROADS.forEach(cy => {
+      for (let x = 80; x < GAME_WIDTH; x += 180) {
+        this.add.image(x, cy - 36, 'streetlight').setDepth(3).setAlpha(0.9);
+      }
     });
-
-    // Intersection boxes — slightly lighter asphalt
-    g.fillStyle(0x222638, 0.4);
-    g.fillRect(172, 172, 56, 56);
-    g.fillRect(556, 172, 56, 56);
-    g.fillRect(172, 352, 56, 56);
-    g.fillRect(556, 352, 56, 56);
-
-    // Street lights along roads
-    const lightPositions = [
-      [80, 162], [280, 162], [480, 162], [700, 162],
-      [80, 406], [280, 406], [480, 406], [700, 406],
-      [162, 80], [162, 280], [162, 470],
-      [610, 80], [610, 280], [610, 470],
-    ];
-    lightPositions.forEach(([lx, ly]) => {
-      this.add.image(lx, ly, 'streetlight').setDepth(3).setAlpha(0.9);
+    V_ROADS.forEach(cx => {
+      for (let y = 80; y < GAME_HEIGHT; y += 180) {
+        this.add.image(cx - 36, y, 'streetlight').setDepth(3).setAlpha(0.9);
+      }
     });
-
-    // Trees in block corners
-    const treePositions = [
-      [30, 155], [160, 155], [235, 155], [545, 155], [620, 155], [770, 155],
-      [30, 400], [160, 400], [235, 400], [545, 400], [620, 400], [770, 400],
-      [155, 30], [155, 320], [155, 530],
-      [615, 30], [615, 320], [615, 530],
-    ];
-    treePositions.forEach(([tx, ty]) => {
+    // Trees between roads
+    const treeXs = [120, 480, 840, 1140, 1440];
+    const treeYs = [100, 360, 630, 980];
+    treeXs.forEach(tx => treeYs.forEach(ty => {
       this.add.image(tx, ty, 'tree').setDepth(3);
-    });
+      this.add.image(tx + 60, ty, 'tree').setDepth(3);
+    }));
   }
+
+  // ── Player ─────────────────────────────────────────────────────────────────
 
   private spawnPlayer(): void {
     this.player = this.physics.add.sprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'player');
+    // Reduce visual size ~25% (original 22×30 → 16×22)
+    this.player.setDisplaySize(16, 22);
+    // Shrink physics body to match the smaller sprite
+    this.player.setBodySize(12, 16, true);
     this.player.setCollideWorldBounds(true);
     this.player.setDepth(10);
 
-    // Camera follows the player with a zoom so the city feels close
     this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
-    this.cameras.main.setZoom(1.6);
-    this.cameras.main.setBounds(0, -50, GAME_WIDTH, GAME_HEIGHT + 50);
+    this.cameras.main.setZoom(1.5);
+    this.cameras.main.setBounds(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     this.physics.add.collider(this.player, this.buildings);
-
-    // Crowds slow the player (overlap, not hard stop)
     this.physics.add.overlap(this.player, this.crowds, () => {
       const stressModifier = this.resources.stress > 70 ? 0.4 : 0.6;
       this.player.setMaxVelocity(PLAYER_SPEED * stressModifier);
     });
-
-    // Reset max velocity each frame before the overlap callback may reduce it
     this.events.on(Phaser.Scenes.Events.PRE_UPDATE, () => {
       this.player.setMaxVelocity(PLAYER_SPEED);
     });
   }
 
+  // ── Stops & destination ────────────────────────────────────────────────────
+
   private placeStops(): void {
     STOPS.forEach(stop => {
       const key    = stop.kind === 'train_station' ? 'train_stop' : 'bus_stop';
       const sprite = this.add.sprite(stop.position.x, stop.position.y, key).setDepth(5);
-      const label  = this.add.text(stop.position.x, stop.position.y + 30, stop.name, {
+      const label  = this.add.text(stop.position.x, stop.position.y + 34, stop.name, {
         fontSize: '10px', color: '#ffffff', backgroundColor: '#0b1026ee', padding: { x: 6, y: 3 },
       }).setOrigin(0.5).setDepth(6);
       this.stopSprites.push(sprite);
@@ -364,20 +395,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   private placeDestination(): void {
-    const dest      = DESTINATIONS[this.currentDestIndex];
+    const dest = DESTINATIONS[this.currentDestIndex];
     this.destSprite = this.add.sprite(dest.position.x, dest.position.y, 'destination').setDepth(5);
-    this.destLabel  = this.add.text(dest.position.x, dest.position.y < 100 ? dest.position.y + 32 : dest.position.y - 30, `🏁 ${dest.name}`, {
-      fontSize: '10px', color: '#ffd700', backgroundColor: '#00000099',
-    }).setOrigin(0.5).setDepth(6);
-
-    // Pulsing animation on the destination marker
-    this.tweens.add({
-      targets: this.destSprite,
-      scaleX: 1.3, scaleY: 1.3,
-      duration: 600,
-      yoyo: true,
-      repeat: -1,
-    });
+    this.destLabel  = this.add.text(
+      dest.position.x, dest.position.y < 100 ? dest.position.y + 36 : dest.position.y - 32,
+      `🏁 ${dest.name}`,
+      { fontSize: '10px', color: '#ffd700', backgroundColor: '#00000099' }
+    ).setOrigin(0.5).setDepth(6);
+    this.tweens.add({ targets: this.destSprite, scaleX: 1.3, scaleY: 1.3, duration: 600, yoyo: true, repeat: -1 });
   }
 
   private setupBoardingUI(): void {
@@ -401,35 +426,23 @@ export class GameScene extends Phaser.Scene {
 
   private startJourney(): void {
     const dest = DESTINATIONS[this.currentDestIndex];
-    this.resources = {
-      timeRemaining: dest.deadline,
-      money:         STARTING_MONEY,
-      stress:        STARTING_STRESS,
-    };
+    this.resources = { timeRemaining: dest.deadline, money: STARTING_MONEY, stress: STARTING_STRESS };
     this.ended = false;
     this.used.clear();
     this.waited = 0;
     this.journeyStartTime = this.game.loop.time;
     this.promptId = '';
+    this.trainAtStation = -1;
     this.game.events.emit('destination', dest);
 
-    this.timerEvent = this.time.addEvent({
-      delay:    1000,
-      callback: this.onTick,
-      callbackScope: this,
-      loop:     true,
-    });
+    this.timerEvent = this.time.addEvent({ delay: 1000, callback: this.onTick, callbackScope: this, loop: true });
 
-    // Schedule one fallback disruption per journey (20–40 s in)
-    const delay = Phaser.Math.Between(20_000, 40_000);
+    const delay = Phaser.Math.Between(25_000, 45_000);
     this.disruptionTimer = this.time.delayedCall(delay, () => {
-      // Only fire if the AI hasn't already queued something
       if (!this.pendingEvent) {
-        const pool = FALLBACK_EVENTS;
-        this.pendingEvent = pool[Phaser.Math.Between(0, pool.length - 1)];
+        this.pendingEvent = FALLBACK_EVENTS[Phaser.Math.Between(0, FALLBACK_EVENTS.length - 1)];
       }
     });
-
     this.emitResources();
   }
 
@@ -443,8 +456,8 @@ export class GameScene extends Phaser.Scene {
     this.player.setPosition(GAME_WIDTH / 2, GAME_HEIGHT / 2);
     this.placeDestination();
     this.startJourney();
-    this.pendingEvent    = null;
-    this.boarding        = false;
+    this.pendingEvent = null;
+    this.boarding = false;
     this.endRide();
     this.junctions.forEach(j => j.clear());
     this.trafficCars.forEach(c => c.sprite.destroy());
@@ -461,18 +474,9 @@ export class GameScene extends Phaser.Scene {
   private onTick(): void {
     if (this.ended) return;
     this.resources.timeRemaining -= 1;
-
-    // Apply pending AI event when it arrives
-    if (this.pendingEvent) {
-      this.applyDisruption(this.pendingEvent);
-      this.pendingEvent = null;
-    }
-
+    if (this.pendingEvent) { this.applyDisruption(this.pendingEvent); this.pendingEvent = null; }
     this.emitResources();
-
-    if (this.resources.timeRemaining <= 0) {
-      this.endJourney(false);
-    }
+    if (this.resources.timeRemaining <= 0) this.endJourney(false);
   }
 
   private endJourney(success: boolean): void {
@@ -485,56 +489,39 @@ export class GameScene extends Phaser.Scene {
     this.endRide();
     this.boarding = false;
 
-    const elapsed   = (this.game.loop.time - this.journeyStartTime) / 1000;
-    const dest      = DESTINATIONS[this.currentDestIndex];
-    const timePct   = Math.max(0, this.resources.timeRemaining / dest.deadline);
-    const moneyPct  = this.resources.money / STARTING_MONEY;
-    const stressPct = 1 - this.resources.stress / 100;
-    const score     = success
-      ? Math.round((timePct * 40 + moneyPct * 20 + stressPct * 20 + 20))
-      : 0;
+    const elapsed  = (this.game.loop.time - this.journeyStartTime) / 1000;
+    const dest     = DESTINATIONS[this.currentDestIndex];
+    const timePct  = Math.max(0, this.resources.timeRemaining / dest.deadline);
+    const moneyPct = this.resources.money / STARTING_MONEY;
+    const stressPct= 1 - this.resources.stress / 100;
+    const score    = success ? Math.round(timePct * 40 + moneyPct * 20 + stressPct * 20 + 20) : 0;
 
     const result: JourneyResult = {
-      success,
-      destinationId: dest.id,
-      score,
+      success, destinationId: dest.id, score,
       breakdown: {
         timeBonus:       Math.round(timePct * 40),
         moneyBonus:      Math.round(moneyPct * 20),
         stressPenalty:   Math.round((1 - stressPct) * 20),
         efficiencyBonus: success ? 20 : 0,
       },
-      durationSeconds:  elapsed,
-      resourcesAtEnd:   { ...this.resources },
-      transportUsed:    this.used.size ? [...this.used] : ['walk'],
-      waitSeconds:      Math.round(this.waited),
+      durationSeconds: elapsed,
+      resourcesAtEnd:  { ...this.resources },
+      transportUsed:   this.used.size ? [...this.used] : ['walk'],
+      waitSeconds:     Math.round(this.waited),
     };
-
     this.game.events.emit(EVT_JOURNEY_COMPLETE, result);
   }
 
   // ── Movement ───────────────────────────────────────────────────────────────
 
   private movePlayer(): void {
-    const speed = PLAYER_SPEED;
     let vx = 0, vy = 0;
-
-    if (this.cursors.left.isDown  || this.wasd.left.isDown)  vx = -speed;
-    if (this.cursors.right.isDown || this.wasd.right.isDown) vx =  speed;
-    if (this.cursors.up.isDown    || this.wasd.up.isDown)    vy = -speed;
-    if (this.cursors.down.isDown  || this.wasd.down.isDown)  vy =  speed;
-
-    // Diagonal normalisation
-    if (vx !== 0 && vy !== 0) {
-      vx *= 0.707;
-      vy *= 0.707;
-    }
-
-    // Stress slows movement
-    const stressMod = this.resources.stress >= 90 ? 0.6
-                    : this.resources.stress >= 70 ? 0.8
-                    : 1.0;
-
+    if (this.cursors.left.isDown  || this.wasd.left.isDown)  vx = -PLAYER_SPEED;
+    if (this.cursors.right.isDown || this.wasd.right.isDown) vx =  PLAYER_SPEED;
+    if (this.cursors.up.isDown    || this.wasd.up.isDown)    vy = -PLAYER_SPEED;
+    if (this.cursors.down.isDown  || this.wasd.down.isDown)  vy =  PLAYER_SPEED;
+    if (vx !== 0 && vy !== 0) { vx *= 0.707; vy *= 0.707; }
+    const stressMod = this.resources.stress >= 90 ? 0.6 : this.resources.stress >= 70 ? 0.8 : 1.0;
     this.player.setVelocity(vx * stressMod, vy * stressMod);
   }
 
@@ -544,28 +531,13 @@ export class GameScene extends Phaser.Scene {
     const px = this.player.x, py = this.player.y;
     let nearestStop: TransitStop | null = null;
     let nearestDist = Infinity;
-
     STOPS.forEach(stop => {
       const dist = Phaser.Math.Distance.Between(px, py, stop.position.x, stop.position.y);
-      if (dist < 55 && dist < nearestDist) {
-        nearestDist = dist;
-        nearestStop = stop;
-      }
+      if (dist < 70 && dist < nearestDist) { nearestDist = dist; nearestStop = stop; }
     });
-
     if (nearestStop) {
-      const stop = nearestStop as TransitStop;
-      // Check if the stop is affected by a disruption
-      const disrupted = this.pendingEvent && this.pendingEvent.stationId === stop.id;
-      const hint = disrupted
-        ? `⚠ ${stop.name} disrupted! Press E to board anyway`
-        : `Press E to board at ${stop.name}`;
-      this.interactHint.setText(hint).setVisible(false);
-      this.showPrompt(stop);
-
-      if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
-        this.startBoarding(stop);
-      }
+      this.showPrompt(nearestStop as TransitStop);
+      if (Phaser.Input.Keyboard.JustDown(this.keyE)) this.startBoarding(nearestStop as TransitStop);
     } else {
       this.showPrompt(null);
     }
@@ -574,22 +546,25 @@ export class GameScene extends Phaser.Scene {
   private showPrompt(stop: TransitStop | null): void {
     if ((stop?.id ?? '') === this.promptId) return;
     this.promptId = stop?.id ?? '';
-    this.game.events.emit('prompt', stop && this.stopInfo(stop));
+    this.game.events.emit('prompt', stop ? this.stopInfo(stop) : null);
   }
 
   private stopInfo(stop: TransitStop) {
     const type = stop.options[0];
     const { cost, waitTime } = TRANSPORT_DEFAULTS[type];
-    return { name: stop.name, type, cost, wait: waitTime, to: this.nextStop(stop).name };
+    // For trains: show 'next station'; for buses: show route end
+    const nextS = this.nextTrainStation(stop);
+    return { name: stop.name, type, cost, wait: waitTime, to: nextS ? nextS.name : stop.name };
   }
 
-  /** Where the service from this stop takes you. */
-  private nextStop(stop: TransitStop): TransitStop {
-    if (stop.kind === 'bus_stop') return STOPS.find(s => s.kind === 'bus_stop' && s.id !== stop.id)!;
-    return STOPS[(STOPS.indexOf(stop) + 1) % MARKS.length];
+  /** Next train station (clockwise) for a given train station stop. */
+  private nextTrainStation(stop: TransitStop): TransitStop | null {
+    if (stop.kind !== 'train_station') return null;
+    const idx = TRAIN_STATIONS.findIndex(s => s.id === stop.id);
+    if (idx < 0) return null;
+    return TRAIN_STATIONS[(idx + 1) % TRAIN_STATIONS.length];
   }
 
-  /** E at a stop joins the queue. You board when the scheduled vehicle pulls in. */
   private startBoarding(stop: TransitStop): void {
     if (this.waiting) return;
     if (this.resources.money < TRANSPORT_DEFAULTS[stop.options[0]].cost) {
@@ -600,26 +575,47 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit('boarding-start', { ...this.stopInfo(stop), riding: false });
   }
 
+  /**
+   * updateService handles:
+   *  - Waiting for a vehicle to arrive
+   *  - Riding (tracking player to vehicle)
+   *  - Flexible exit: press E at any valid stop while riding
+   */
   private updateService(): void {
     const dt = this.game.loop.delta / 1000;
     const stop = this.waiting;
     if (!stop) return;
     const type = stop.options[0];
-    const bus = type === 'bus';
+    const isBus = type === 'bus';
 
+    // ─── Phase 1: waiting for vehicle to arrive ────────────────────────────
     if (!this.riding) {
       const { x, y } = stop.position;
-      if (Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y) > 55) {
+      if (Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y) > 70) {
         this.waiting = null;
         this.game.events.emit('boarding-start', null);
         return;
       }
       this.waited += dt;
       this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_WAIT_SECOND * dt);
-      const vehicle = bus
-        ? this.trafficCars.find(c => c.stops.length && c.dwell > 0 && Math.abs(c.sprite.x - x) < 14 && c.speed > 0 === (stop.id === 'market'))
-        : this.trains.find(t => t.dwell > 0 && t.station === STOPS.indexOf(stop));
+
+      let vehicle: { sprite: Phaser.GameObjects.Image } | null = null;
+      if (isBus) {
+        const car = this.trafficCars.find(c =>
+          c.stops.length && c.dwell > 0 &&
+          Math.abs(c.sprite.x - x) < 20 &&
+          Math.abs(c.sprite.y - y) < 20
+        );
+        vehicle = car ?? null;
+      } else {
+        const stIdx = TRAIN_STATIONS.findIndex(s => s.id === stop.id);
+        const t = this.trains.find(t => t.dwell > 0 && t.station === stIdx);
+        if (t) { this.trainAtStation = t.station; }
+        vehicle = t ?? null;
+      }
       if (!vehicle) return;
+
+      // Board
       this.riding = vehicle.sprite;
       this.boarding = true;
       this.used.add(type);
@@ -631,21 +627,59 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    // ─── Phase 2: riding — track player to vehicle ─────────────────────────
     this.player.setPosition(this.riding.x, this.riding.y);
-    const to = this.nextStop(stop);
-    const arrived = bus
-      ? this.trafficCars.some(c => c.sprite === this.riding && c.dwell > 0 && Math.abs(c.sprite.x - to.position.x) < 14)
-      : this.trains.some(t => t.sprite === this.riding && t.dwell > 0 && t.station === STOPS.indexOf(to));
-    if (!arrived) return;
-    this.endRide();
-    this.player.setPosition(to.position.x, to.position.y);
-    this.game.events.emit('notice', `✓ Arrived at ${to.name}`, true);
+
+    // Check if currently at a valid stop where E will exit
+    if (isBus) {
+      // Find which bus stop the bus is currently dwelling at
+      const dwellingCar = this.trafficCars.find(c => c.sprite === this.riding && c.dwell > 0);
+      if (dwellingCar) {
+        const nearbyBusStop = BUS_STOPS.find(bs =>
+          Math.abs(bs.position.x - this.riding!.x) < 25 &&
+          Math.abs(bs.position.y - this.riding!.y) < 25
+        );
+        if (nearbyBusStop) {
+          // Show exit prompt
+          this.game.events.emit('boarding-start', {
+            ...this.stopInfo(stop), riding: true,
+            exitAvailable: true, exitAt: nearbyBusStop.name,
+          });
+          if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
+            this.endRide();
+            this.player.setPosition(nearbyBusStop.position.x, nearbyBusStop.position.y + 10);
+            this.game.events.emit('notice', `✓ Got off at ${nearbyBusStop.name}`, true);
+            return;
+          }
+        }
+      }
+    } else {
+      // Train: check if any train is dwelling at a station
+      const dwellingTrain = this.trains.find(t => t.sprite === this.riding && t.dwell > 0);
+      if (dwellingTrain && dwellingTrain.station >= 0) {
+        const st = TRAIN_STATIONS[dwellingTrain.station];
+        if (st) {
+          this.trainAtStation = dwellingTrain.station;
+          this.game.events.emit('boarding-start', {
+            ...this.stopInfo(stop), riding: true,
+            exitAvailable: true, exitAt: st.name,
+          });
+          if (Phaser.Input.Keyboard.JustDown(this.keyE)) {
+            this.endRide();
+            this.player.setPosition(st.position.x, st.position.y + 12);
+            this.game.events.emit('notice', `✓ Got off at ${st.name}`, true);
+            return;
+          }
+        }
+      }
+    }
   }
 
   private endRide(): void {
     this.waiting = null;
     this.riding = null;
     this.boarding = false;
+    this.trainAtStation = -1;
     (this.player.body as Phaser.Physics.Arcade.Body).enable = true;
     this.player.setVisible(true);
     this.game.events.emit('boarding-start', null);
@@ -655,141 +689,136 @@ export class GameScene extends Phaser.Scene {
 
   private checkDestinationReached(): void {
     const dest = DESTINATIONS[this.currentDestIndex];
-    const dist = Phaser.Math.Distance.Between(
-      this.player.x, this.player.y,
-      dest.position.x, dest.position.y,
-    );
-    if (dist < 35) {
-      this.endJourney(true);
-    }
+    const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, dest.position.x, dest.position.y);
+    if (dist < 40) this.endJourney(true);
   }
 
   // ── AI event application ───────────────────────────────────────────────────
 
   private applyDisruption(evt: TransitEvent): void {
-    const stressHit = STRESS_PER_DISRUPTION[evt.severity];
-    this.resources.stress = Math.min(100, this.resources.stress + stressHit);
-
-    // Add delay to time remaining
+    this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_DISRUPTION[evt.severity]);
     this.resources.timeRemaining = Math.max(0, this.resources.timeRemaining - evt.duration);
-
     this.game.events.emit(EVT_DISRUPTION, evt);
     this.emitResources();
   }
 
-  // ── Direction arrow ────────────────────────────────────────────────────────
+  // ── Trains ─────────────────────────────────────────────────────────────────
 
-  private setupDirectionArrow(): void {
-    this.dirArrow = this.add.graphics().setDepth(30);
+  private spawnTrains(): void {
+    this.trains.forEach(t => t.sprite.destroy());
+    this.trains = [0, 1, 2].map(i => ({
+      at: (RAIL_PERIM / 3) * i, dwell: 0, station: -1,
+      sprite: this.add.image(-99, -99, 'train_vehicle').setDisplaySize(52, 20).setDepth(8),
+    }));
   }
 
-  private updateDirectionArrow(): void {
-    const dest  = DESTINATIONS[this.currentDestIndex];
-    const angle = Phaser.Math.Angle.Between(
-      this.player.x, this.player.y,
-      dest.position.x, dest.position.y,
-    );
-    const dist  = Phaser.Math.Distance.Between(
-      this.player.x, this.player.y,
-      dest.position.x, dest.position.y,
-    );
-
-    // Hide arrow when player is close enough to see the flag
-    this.dirArrow.setVisible(dist > 80);
-    if (dist <= 80) return;
-
-    const r     = 36;   // radius from player centre
-    const ax    = this.player.x + Math.cos(angle) * r;
-    const ay    = this.player.y + Math.sin(angle) * r;
-    const size  = 8;
-
-    this.dirArrow.clear();
-    this.dirArrow.fillStyle(0xffd166, 0.9);
-    // Draw a small filled triangle pointing in the direction of the destination
-    const tip  = { x: ax + Math.cos(angle) * size,       y: ay + Math.sin(angle) * size };
-    const left = { x: ax + Math.cos(angle + 2.4) * size, y: ay + Math.sin(angle + 2.4) * size };
-    const rght = { x: ax + Math.cos(angle - 2.4) * size, y: ay + Math.sin(angle - 2.4) * size };
-    this.dirArrow.fillTriangle(tip.x, tip.y, left.x, left.y, rght.x, rght.y);
+  private updateTrains(): void {
+    const dt = this.game.loop.delta / 1000;
+    this.trains.forEach(t => {
+      if (t.dwell > 0) { t.dwell -= dt; return; }
+      t.station = -1;
+      const step = TRAIN_SPEED * dt;
+      const hitIdx = this.marks.findIndex(m => {
+        const ahead = (m - t.at + RAIL_PERIM) % RAIL_PERIM;
+        return ahead > 0.01 && ahead <= step;
+      });
+      if (hitIdx >= 0) {
+        t.at = this.marks[hitIdx];
+        t.station = hitIdx;
+        t.dwell = 3.5;
+      } else {
+        t.at = (t.at + step) % RAIL_PERIM;
+      }
+      const p = this.rail.getPoint(t.at / RAIL_PERIM);
+      const nextAt = (t.at + 10) % RAIL_PERIM;
+      const pNext  = this.rail.getPoint(nextAt / RAIL_PERIM);
+      const angle  = Phaser.Math.Angle.Between(p.x, p.y, pNext.x, pNext.y) * Phaser.Math.RAD_TO_DEG;
+      t.sprite.setPosition(p.x, p.y).setAngle(angle);
+    });
   }
 
-  // ── Traffic — with simple braking collision avoidance ─────────────────────
+  // ── Traffic ────────────────────────────────────────────────────────────────
 
   private spawnTraffic(): void {
-    // Road lanes: horizontal roads at y≈196 (going right) and y≈374 (going left)
-    // Vertical roads at x≈196 (going down) and x≈576 (going up)
     const tints = [0x38e8ff, 0xff8a3d, 0xffd166, 0xff4d6d, 0x4ade80, 0xc084fc, 0xffffff, 0xf87171, 0x60a5fa, 0xfb7185];
+    const configs: { x: number; y: number; speed: number; axis: 'h' | 'v'; flipX?: boolean; angle?: number }[] = [];
 
-    const configs: { x: number; y: number; speed: number; axis: 'h'|'v'; flipX?: boolean; angle?: number }[] = [
-      // Right lane (going right) y=190
-      { x: -60,  y: 190, speed:  58, axis: 'h', flipX: false },
-      { x: -200, y: 190, speed:  80, axis: 'h', flipX: false },
-      { x: -380, y: 190, speed:  45, axis: 'h', flipX: false },
-      // Left lane (going left) y=206
-      { x: GAME_WIDTH + 60,  y: 206, speed: -62, axis: 'h', flipX: true },
-      { x: GAME_WIDTH + 240, y: 206, speed: -48, axis: 'h', flipX: true },
-      { x: GAME_WIDTH + 420, y: 206, speed: -88, axis: 'h', flipX: true },
-      // Right lane (going right) y=370
-      { x: -100, y: 370, speed:  70, axis: 'h', flipX: false },
-      { x: -300, y: 370, speed:  52, axis: 'h', flipX: false },
-      // Left lane (going left) y=386
-      { x: GAME_WIDTH + 80,  y: 386, speed: -65, axis: 'h', flipX: true },
-      { x: GAME_WIDTH + 300, y: 386, speed: -40, axis: 'h', flipX: true },
-      // Down lane x=190
-      { x: 190, y: -60,  speed:  55, axis: 'v', angle:  90 },
-      { x: 190, y: -280, speed:  38, axis: 'v', angle:  90 },
-      // Up lane x=206
-      { x: 206, y: GAME_HEIGHT + 60,  speed: -60, axis: 'v', angle: -90 },
-      { x: 206, y: GAME_HEIGHT + 280, speed: -42, axis: 'v', angle: -90 },
-      // Down lane x=572
-      { x: 572, y: -100, speed:  48, axis: 'v', angle:  90 },
-      { x: 572, y: -320, speed:  72, axis: 'v', angle:  90 },
-      // Up lane x=588
-      { x: 588, y: GAME_HEIGHT + 100, speed: -55, axis: 'v', angle: -90 },
-      { x: 588, y: GAME_HEIGHT + 320, speed: -38, axis: 'v', angle: -90 },
-    ];
+    // 3 horizontal roads — 2 lanes each (right & left)
+    H_ROADS.forEach((cy, ri) => {
+      const spread = ri * 400;
+      configs.push(
+        { x: -60  - spread, y: cy - 7,  speed:  55 + ri * 8, axis: 'h', flipX: false },
+        { x: -300 - spread, y: cy - 7,  speed:  75 + ri * 5, axis: 'h', flipX: false },
+        { x: -600 - spread, y: cy - 7,  speed:  45 + ri * 6, axis: 'h', flipX: false },
+        { x: GAME_WIDTH + 60  + spread, y: cy + 7, speed: -(60 + ri * 7), axis: 'h', flipX: true },
+        { x: GAME_WIDTH + 300 + spread, y: cy + 7, speed: -(50 + ri * 4), axis: 'h', flipX: true },
+        { x: GAME_WIDTH + 600 + spread, y: cy + 7, speed: -(80 + ri * 3), axis: 'h', flipX: true },
+      );
+    });
+    // 4 vertical roads — 2 lanes each
+    V_ROADS.forEach((cx, ci) => {
+      const spread = ci * 300;
+      configs.push(
+        { x: cx - 7, y: -80  - spread, speed:  52 + ci * 7, axis: 'v', angle:  90 },
+        { x: cx - 7, y: -400 - spread, speed:  38 + ci * 5, axis: 'v', angle:  90 },
+        { x: cx + 7, y: GAME_HEIGHT + 80  + spread, speed: -(55 + ci * 6), axis: 'v', angle: -90 },
+        { x: cx + 7, y: GAME_HEIGHT + 400 + spread, speed: -(40 + ci * 4), axis: 'v', angle: -90 },
+      );
+    });
 
     configs.forEach(({ x, y, speed, axis, flipX = false, angle = 0 }, i) => {
       const sprite = this.add.image(x, y, 'car_h')
-        .setDepth(4)
-        .setFlipX(flipX)
-        .setAngle(angle)
+        .setDepth(4).setFlipX(flipX).setAngle(angle)
         .setTint(tints[i % tints.length]);
       this.trafficCars.push({
-        sprite,
-        speed,
-        currentSpeed: speed,
-        axis,
+        sprite, speed, currentSpeed: speed, axis,
         lane: axis === 'h' ? y : x,
-        min: -80,
-        max: axis === 'h' ? GAME_WIDTH + 80 : GAME_HEIGHT + 80,
+        min: -100, max: axis === 'h' ? GAME_WIDTH + 100 : GAME_HEIGHT + 100,
         length: 36, stops: [], dwell: 0, nextStop: null,
       });
     });
   }
 
-  // Scheduled buses on the lower road. They never interact with boarding.
   private spawnBuses(): void {
-    ([[-500, 370, 55], [GAME_WIDTH + 520, 386, -55]] as const).forEach(([x, y, speed]) => {
-      const sprite = this.add.image(x, y, 'bus_vehicle').setDepth(5).setDisplaySize(40, 16).setFlipX(speed < 0);
+    // Route A: y≈500 road, stopping at market(220), plaza(790), techpark(1140)
+    const busAStopXs = [220, 790, 1140];
+    const busBStopXs = [460];
+
+    ([
+      [-600, H_ROADS[1] - 7, 50, busAStopXs],
+      [GAME_WIDTH + 500, H_ROADS[1] + 7, -50, [...busAStopXs].reverse()],
+      [-700, H_ROADS[2] - 7, 48, busBStopXs],
+    ] as const).forEach(([x, y, speed, stops]) => {
+      const sprite = this.add.image(x, y, 'bus_vehicle').setDepth(5).setDisplaySize(44, 18).setFlipX(speed < 0);
       this.trafficCars.push({
-        sprite, speed, currentSpeed: speed, axis: 'h', lane: y, min: -80, max: GAME_WIDTH + 80,
-        length: 40, stops: speed > 0 ? [120, 650] : [650, 120], dwell: 0, nextStop: null,
+        sprite, speed, currentSpeed: Math.abs(speed), axis: 'h', lane: y,
+        min: -100, max: GAME_WIDTH + 100,
+        length: 44, stops: stops as number[], dwell: 0, nextStop: null,
       });
     });
   }
 
   private updateTraffic(): void {
-    const dt        = this.game.loop.delta / 1000;
-    const SAFE_GAP  = 14;   // minimum gap to maintain behind next car
-    const BRAKE_D   = 70;   // distance at which braking begins
-    const cars      = this.trafficCars;
+    const dt       = this.game.loop.delta / 1000;
+    const SAFE_GAP = 16;
+    const BRAKE_D  = 80;
+    const cars     = this.trafficCars;
+
+    // Junction boxes: H_ROADS × V_ROADS grid
+    const jBoxes: { lx: number; ly: number; axis: 'h' | 'v'; id: number }[] = [];
+    H_ROADS.forEach((cy, ri) => {
+      V_ROADS.forEach((cx, ci) => {
+        jBoxes.push({ lx: cx - 24, ly: cy - 24, axis: 'h', id: ri * V_ROADS.length + ci });
+        jBoxes.push({ lx: cx - 24, ly: cy - 24, axis: 'v', id: ri * V_ROADS.length + ci });
+      });
+    });
 
     cars.forEach((car, idx) => {
-      // Find the nearest car ahead on the same lane and direction
       let gapAhead = Infinity;
       let aheadLen = 36;
-      const myPos  = car.axis === 'h' ? car.sprite.x : car.sprite.y;
+      const myPos    = car.axis === 'h' ? car.sprite.x : car.sprite.y;
       const goingPos = car.speed > 0;
+      const dir      = goingPos ? 1 : -1;
 
       for (let j = 0; j < cars.length; j++) {
         if (j === idx) continue;
@@ -797,75 +826,68 @@ export class GameScene extends Phaser.Scene {
         if (other.axis !== car.axis || other.lane !== car.lane) continue;
         const otherPos = car.axis === 'h' ? other.sprite.x : other.sprite.y;
         const delta = otherPos - myPos;
-        // Same direction, ahead
         const ahead = goingPos ? delta : -delta;
         if (ahead > 0 && ahead < gapAhead) { gapAhead = ahead; aheadLen = other.length; }
       }
 
-      const targetSpeed = Math.abs(car.speed);
-      let gap           = gapAhead - (car.length + aheadLen) / 2;
-      const dir         = goingPos ? 1 : -1;
-      const clear       = gap;
-
-      // Junctions: one axis at a time, and only enter if there is room to leave
       let limit = Infinity;
-      const boxes = car.axis === 'h' ? [172, 556] : [172, 352];
-      boxes.forEach((edge, b) => {
-        const across = car.axis === 'h' ? (car.lane < 280 ? 0 : 2) : (car.lane < 380 ? 0 : 1);
-        const id = car.axis === 'h' ? across + b : across + b * 2;
-        const box = this.junctions[id];
+
+      // Junction right-of-way
+      const edges = car.axis === 'h' ? V_ROADS.map(cx => cx - 24) : H_ROADS.map(cy => cy - 24);
+      edges.forEach((edge, bi) => {
+        const jid = car.axis === 'h'
+          ? H_ROADS.findIndex(cy => Math.abs(cy - car.lane) < 14) * V_ROADS.length + bi
+          : V_ROADS.findIndex(cx => Math.abs(cx - car.lane) < 14) * V_ROADS.length + bi;
+        if (jid < 0 || jid >= this.junctions.length) return;
+        const box   = this.junctions[jid];
         const toLine = (dir > 0 ? edge - myPos : myPos - (edge + 48)) - car.length / 2;
-        const past = toLine < -(48 + car.length);
-        if (past || toLine > 40) { box.delete(idx); return; }
+        const past   = toLine < -(48 + car.length);
+        if (past || toLine > 50) { box.delete(idx); return; }
         if (box.has(idx)) return;
-        const free = [...box].every(j => this.trafficCars[j].axis === car.axis);
-        if (free && clear > toLine + 48 + SAFE_GAP) box.add(idx);
+        const free = [...box].every(j => this.trafficCars[j]?.axis === car.axis);
+        const clearGap = gapAhead - (car.length + aheadLen) / 2;
+        if (free && clearGap > toLine + 48 + SAFE_GAP) box.add(idx);
         else limit = Math.min(limit, Math.max(0, toLine - 2));
       });
 
-      // Level crossings: give way to trains
-      if (car.axis === 'v') [22, 570].forEach(railY => {
-        const toLine = dir * (railY - myPos) - car.length / 2 - 14;
-        if (toLine > -4 && toLine < 40 && this.trains.some(t => Math.abs(t.sprite.y - railY) < 4 && Math.abs(t.sprite.x - car.lane) < 75))
-          limit = Math.min(limit, Math.max(0, toLine));
-      });
+      // Level crossings for vertical cars
+      if (car.axis === 'v') {
+        [RAIL_TOP, RAIL_BOTTOM].forEach(railY => {
+          const toLine = dir * (railY - myPos) - car.length / 2 - 16;
+          if (toLine > -4 && toLine < 50 &&
+              this.trains.some(t => Math.abs(t.sprite.y - railY) < 6 && Math.abs(t.sprite.x - car.lane) < 90))
+            limit = Math.min(limit, Math.max(0, toLine));
+        });
+      }
 
-      // Scheduled stops
+      // Scheduled bus stops
       if (car.stops.length) {
         car.nextStop ??= car.stops[0];
         const toStop = dir * (car.nextStop - myPos);
         if (car.dwell > 0) {
-          car.dwell -= dt;
-          limit = 0;
+          car.dwell -= dt; limit = 0;
           if (car.dwell <= 0) car.nextStop = car.stops[(car.stops.indexOf(car.nextStop) + 1) % car.stops.length];
-        } else if (toStop > -8 && toStop < 2) {
-          car.dwell = 2.5;
-          limit = 0;
+        } else if (toStop > -10 && toStop < 2) {
+          car.dwell = 3; limit = 0;
         } else if (toStop >= 2) {
           limit = Math.min(limit, toStop);
         }
       }
 
+      const targetSpeed = Math.abs(car.speed);
+      const gap = gapAhead - (car.length + aheadLen) / 2;
       let desiredSpeed: number;
-      if (gap < SAFE_GAP) {
-        desiredSpeed = 0;
-      } else if (gap < BRAKE_D) {
-        desiredSpeed = targetSpeed * ((gap - SAFE_GAP) / (BRAKE_D - SAFE_GAP));
-      } else {
-        desiredSpeed = targetSpeed;
-      }
+      if (gap < SAFE_GAP)       desiredSpeed = 0;
+      else if (gap < BRAKE_D)   desiredSpeed = targetSpeed * ((gap - SAFE_GAP) / (BRAKE_D - SAFE_GAP));
+      else                      desiredSpeed = targetSpeed;
 
-      // Smooth acceleration / braking
       const accel = desiredSpeed > Math.abs(car.currentSpeed) ? 60 : 200;
       const diff  = desiredSpeed - Math.abs(car.currentSpeed);
       car.currentSpeed += Math.sign(diff) * Math.min(Math.abs(diff), accel * dt);
       car.currentSpeed  = Math.max(0, car.currentSpeed);
-
-      // Hard limit at stop lines and bus stops: ease in, never overshoot
-      car.currentSpeed = Math.min(car.currentSpeed, limit * 3, limit / Math.max(dt, 0.001));
+      car.currentSpeed  = Math.min(car.currentSpeed, limit * 3, limit / Math.max(dt, 0.001));
 
       const vel = car.speed > 0 ? car.currentSpeed : -car.currentSpeed;
-
       if (car.axis === 'h') {
         car.sprite.x += vel * dt;
         if (car.speed > 0 && car.sprite.x > car.max) car.sprite.x = car.min;
@@ -881,29 +903,23 @@ export class GameScene extends Phaser.Scene {
   // ── Pedestrians ────────────────────────────────────────────────────────────
 
   private spawnPedestrians(): void {
-    // Walk along the sidewalks: horizontal at y≈220 and y≈356, vertical at x≈216 and x≈556
-    const walkers = [
-      { x: 80,  y: 220, speed:  22, axis: 'h' as const },
-      { x: 350, y: 220, speed: -18, axis: 'h' as const },
-      { x: 500, y: 220, speed:  25, axis: 'h' as const },
-      { x: 200, y: 356, speed: -20, axis: 'h' as const },
-      { x: 600, y: 356, speed:  15, axis: 'h' as const },
-      { x: 216, y: 80,  speed:  18, axis: 'v' as const },
-      { x: 216, y: 440, speed: -22, axis: 'v' as const },
-      { x: 556, y: 300, speed:  20, axis: 'v' as const },
-      { x: 556, y: 500, speed: -16, axis: 'v' as const },
-    ];
+    const walkers: { x: number; y: number; speed: number; axis: 'h' | 'v' }[] = [];
+    // Along each horizontal sidewalk (above & below each H road)
+    H_ROADS.forEach(cy => {
+      walkers.push({ x: Phaser.Math.Between(80, 400),  y: cy - 28, speed:  Phaser.Math.Between(14, 28), axis: 'h' });
+      walkers.push({ x: Phaser.Math.Between(500, 900), y: cy + 26, speed: -Phaser.Math.Between(14, 28), axis: 'h' });
+      walkers.push({ x: Phaser.Math.Between(900,1400), y: cy - 28, speed:  Phaser.Math.Between(14, 28), axis: 'h' });
+    });
+    V_ROADS.forEach(cx => {
+      walkers.push({ x: cx - 28, y: Phaser.Math.Between(80, 400),   speed:  Phaser.Math.Between(14, 28), axis: 'v' });
+      walkers.push({ x: cx + 26, y: Phaser.Math.Between(500, 1000), speed: -Phaser.Math.Between(14, 28), axis: 'v' });
+    });
 
+    const colors = [0xffe0bd, 0xffd6a0, 0xc8a97a, 0xf4c2c2];
     walkers.forEach(({ x, y, speed, axis }) => {
-      // Pedestrians are small coloured dots
-      const colors = [0xffe0bd, 0xffd6a0, 0xc8a97a, 0xf4c2c2];
-      const color  = colors[Phaser.Math.Between(0, colors.length - 1)];
-      const p      = this.add.rectangle(x, y, 7, 10, color, 1).setDepth(8);
-      this.pedestrians.push({
-        sprite: p, speed, axis,
-        min: axis === 'h' ? -10 : -10,
-        max: axis === 'h' ? GAME_WIDTH + 10 : GAME_HEIGHT + 10,
-      });
+      const color = colors[Phaser.Math.Between(0, colors.length - 1)];
+      const p     = this.add.rectangle(x, y, 7, 10, color, 1).setDepth(8);
+      this.pedestrians.push({ sprite: p, speed, axis, min: -20, max: axis === 'h' ? GAME_WIDTH + 20 : GAME_HEIGHT + 20 });
     });
   }
 
@@ -920,6 +936,43 @@ export class GameScene extends Phaser.Scene {
         if (p.speed < 0 && p.sprite.y < p.min) p.sprite.y = p.max;
       }
     });
+  }
+
+  // ── Direction arrow ────────────────────────────────────────────────────────
+
+  private setupDirectionArrow(): void {
+    this.dirArrow = this.add.graphics().setDepth(30);
+  }
+
+  private updateDirectionArrow(): void {
+    const dest  = DESTINATIONS[this.currentDestIndex];
+    const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, dest.position.x, dest.position.y);
+    const dist  = Phaser.Math.Distance.Between(this.player.x, this.player.y, dest.position.x, dest.position.y);
+    this.dirArrow.setVisible(dist > 100);
+    if (dist <= 100) return;
+    const r = 36;
+    const ax = this.player.x + Math.cos(angle) * r;
+    const ay = this.player.y + Math.sin(angle) * r;
+    const size = 8;
+    this.dirArrow.clear();
+    this.dirArrow.fillStyle(0xffd166, 0.9);
+    const tip  = { x: ax + Math.cos(angle) * size,       y: ay + Math.sin(angle) * size };
+    const left = { x: ax + Math.cos(angle + 2.4) * size, y: ay + Math.sin(angle + 2.4) * size };
+    const rght = { x: ax + Math.cos(angle - 2.4) * size, y: ay + Math.sin(angle - 2.4) * size };
+    this.dirArrow.fillTriangle(tip.x, tip.y, left.x, left.y, rght.x, rght.y);
+  }
+
+  // ── Minimap data ───────────────────────────────────────────────────────────
+
+  private emitMinimapData(): void {
+    const dest = DESTINATIONS[this.currentDestIndex];
+    const data: MinimapData = {
+      px: this.player.x, py: this.player.y,
+      dx: dest.position.x, dy: dest.position.y,
+      stops: STOPS.map(s => ({ x: s.position.x, y: s.position.y, kind: s.kind })),
+      worldW: GAME_WIDTH, worldH: GAME_HEIGHT,
+    };
+    this.game.events.emit('minimap-update', data);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
