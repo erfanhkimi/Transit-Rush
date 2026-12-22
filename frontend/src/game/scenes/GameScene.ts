@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import {
   GAME_WIDTH, GAME_HEIGHT, PLAYER_SPEED,
   STARTING_MONEY, STARTING_STRESS,
-  STRESS_PER_WAIT_SECOND, STRESS_PER_DISRUPTION,
+  STRESS_PER_WAIT_SECOND, STRESS_PER_WALK_SECOND, STRESS_PER_DISRUPTION,
   TRANSPORT_DEFAULTS,
 } from '../../shared/constants';
 import type {
@@ -116,10 +116,10 @@ const BUS_ROUTE_E: string[] = ['eastgate_v', 'techpark_v','airport_v'];     // x
 const STOPS: TransitStop[] = [...TRAIN_STATIONS, ...BUS_STOPS];
 
 const DESTINATIONS: Destination[] = [
-  { id: 'office',  name: 'City Office',    position: { x: 1400, y: 120  }, deadline: 150 },
-  { id: 'stadium', name: 'Stadium',        position: { x: 200,  y: 1050 }, deadline: 180 },
-  { id: 'airport', name: 'Airport',        position: { x: 1450, y: 1050 }, deadline: 200 },
-  { id: 'museum',  name: 'City Museum',    position: { x: 760,  y: 220  }, deadline: 130 },
+  { id: 'office',  name: 'City Office',    position: { x: 1400, y: 120  }, deadline: 90  },
+  { id: 'stadium', name: 'Stadium',        position: { x: 200,  y: 1050 }, deadline: 100 },
+  { id: 'airport', name: 'Airport',        position: { x: 1450, y: 1050 }, deadline: 110 },
+  { id: 'museum',  name: 'City Museum',    position: { x: 760,  y: 220  }, deadline: 80  },
 ];
 
 const TRAIN_SPEED = 180;
@@ -178,6 +178,7 @@ export class GameScene extends Phaser.Scene {
   // For flexible exit: stations the train is currently at / just left
   private trainAtStation: number = -1;   // index into TRAIN_STATIONS of current dwell
   private hitByCar       = false;        // prevents re-triggering during death flash
+  private walkStressWarned = false;      // fire the "walking raises stress" notice once per journey
 
   constructor() { super({ key: 'GameScene' }); }
 
@@ -455,10 +456,15 @@ export class GameScene extends Phaser.Scene {
     this.used.clear();
     this.waited = 0;
     this.hitByCar = false;
+    this.walkStressWarned = false;
     this.journeyStartTime = this.game.loop.time;
     this.promptId = '';
     this.trainAtStation = -1;
     this.game.events.emit('destination', dest);
+    // Remind the player that walking builds stress
+    this.time.delayedCall(1500, () => {
+      if (!this.ended) this.game.events.emit('notice', '🚌 Use transit to stay calm & score higher!', true);
+    });
 
     this.timerEvent = this.time.addEvent({ delay: 1000, callback: this.onTick, callbackScope: this, loop: true });
 
@@ -484,6 +490,7 @@ export class GameScene extends Phaser.Scene {
     this.pendingEvent = null;
     this.boarding = false;
     this.hitByCar = false;
+    this.walkStressWarned = false;
     this.endRide();
     this.junctions.forEach(j => j.clear());
     this.trafficCars.forEach(c => c.sprite.destroy());
@@ -521,7 +528,9 @@ export class GameScene extends Phaser.Scene {
     const timePct  = Math.max(0, this.resources.timeRemaining / dest.deadline);
     const moneyPct = this.resources.money / STARTING_MONEY;
     const stressPct= 1 - this.resources.stress / 100;
-    const score    = success ? Math.round(timePct * 40 + moneyPct * 20 + stressPct * 20 + 20) : 0;
+    // Efficiency bonus: full 20pts for using transit, 0 for walk-only
+    const usedTransit = this.used.has('train') || this.used.has('bus');
+    const score    = success ? Math.round(timePct * 40 + moneyPct * 20 + stressPct * 20 + (usedTransit ? 20 : 0)) : 0;
 
     const result: JourneyResult = {
       success, destinationId: dest.id, score,
@@ -529,7 +538,7 @@ export class GameScene extends Phaser.Scene {
         timeBonus:       Math.round(timePct * 40),
         moneyBonus:      Math.round(moneyPct * 20),
         stressPenalty:   Math.round((1 - stressPct) * 20),
-        efficiencyBonus: success ? 20 : 0,
+        efficiencyBonus: success && usedTransit ? 20 : 0,
       },
       durationSeconds: elapsed,
       resourcesAtEnd:  { ...this.resources },
@@ -548,6 +557,20 @@ export class GameScene extends Phaser.Scene {
     if (this.cursors.up.isDown    || this.wasd.up.isDown)    vy = -PLAYER_SPEED;
     if (this.cursors.down.isDown  || this.wasd.down.isDown)  vy =  PLAYER_SPEED;
     if (vx !== 0 && vy !== 0) { vx *= 0.707; vy *= 0.707; }
+
+    // Walking on foot builds stress — incentivises transit use
+    const isMoving = vx !== 0 || vy !== 0;
+    if (isMoving) {
+      const dt = this.game.loop.delta / 1000;
+      this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_WALK_SECOND * dt);
+
+      // One-time warning once stress crosses 40 from walking
+      if (!this.walkStressWarned && this.resources.stress >= 40 && this.used.size === 0) {
+        this.walkStressWarned = true;
+        this.game.events.emit('notice', '😓 Walking is stressful — try transit!', false);
+      }
+    }
+
     const stressMod = this.resources.stress >= 90 ? 0.6 : this.resources.stress >= 70 ? 0.8 : 1.0;
     this.player.setVelocity(vx * stressMod, vy * stressMod);
   }

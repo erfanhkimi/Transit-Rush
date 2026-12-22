@@ -12,6 +12,8 @@ export const STARTING_STRESS = 0;
 // ---------------------------------------------------------------------------
 /** Stress gained per second of waiting at a stop */
 export const STRESS_PER_WAIT_SECOND = 0.5;
+/** Stress gained per second of walking (encourages using transit) */
+export const STRESS_PER_WALK_SECOND = 0.25;
 /** Stress gained when a disruption fires */
 export const STRESS_PER_DISRUPTION: Record<'low' | 'medium' | 'high', number> = {
   low: 5,
