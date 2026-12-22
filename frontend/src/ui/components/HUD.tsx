@@ -66,14 +66,33 @@ function Minimap({ data }: { data: MinimapData }) {
     ctx.fillStyle = '#0a0f1e';
     ctx.fillRect(0, 0, W, H);
 
-    // ── Rail loop ───────────────────────────────────────────────────────────
-    ctx.strokeStyle = '#6b7a9a';
-    ctx.lineWidth = 1.5;
+    // ── Rail loop — thick with station tick marks ───────────────────────────
+    ctx.strokeStyle = '#8896bb';
+    ctx.lineWidth = 2.5;
     ctx.setLineDash([]);
     ctx.strokeRect(sx(20), sy(20), sx(1580) - sx(20), sy(1180) - sy(20));
+    // Station tick marks on the rail
+    data.stops.filter(s => s.kind === 'train_station').forEach(s => {
+      ctx.strokeStyle = '#e8355a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      // Perpendicular tick — figure out which edge the station is on
+      const onTop    = s.y < 50;
+      const onBottom = s.y > 1100;
+      const onLeft   = s.x < 50;
+      const onRight  = s.x > 1500;
+      if (onTop || onBottom) {
+        ctx.moveTo(sx(s.x), sy(s.y) - 4);
+        ctx.lineTo(sx(s.x), sy(s.y) + 4);
+      } else if (onLeft || onRight) {
+        ctx.moveTo(sx(s.x) - 4, sy(s.y));
+        ctx.lineTo(sx(s.x) + 4, sy(s.y));
+      }
+      ctx.stroke();
+    });
 
-    // ── Bus routes — one colour per route, dashed line ──────────────────────
-    const routeColors = ['#4ade80', '#ff8a3d', '#c084fc'];
+    // ── Bus routes — 5 routes, each a distinct colour ───────────────────────
+    const routeColors = ['#4ade80', '#ff8a3d', '#c084fc', '#38e8ff', '#ffd166'];
     data.busRoutes.forEach((route, ri) => {
       if (route.length < 2) return;
       ctx.strokeStyle = routeColors[ri % routeColors.length];
@@ -98,12 +117,14 @@ function Minimap({ data }: { data: MinimapData }) {
     });
 
     // ── Bus stops ───────────────────────────────────────────────────────────
-    // Colour-code by which route the stop belongs to
+    // Colour by route: A=green(y≈240), B=orange(y≈500), C=purple(y≈760),
+    //                  D=cyan(x≈310),  E=yellow(x≈1310)
     const routeForStop = (x: number, y: number) => {
-      // Match by proximity to route line y
-      if (Math.abs(y - 240) < 30) return 0;
-      if (Math.abs(y - 500) < 30) return 1;
-      return 2;
+      if (Math.abs(x - 310)  < 40) return 3;   // Route D vertical left
+      if (Math.abs(x - 1310) < 40) return 4;   // Route E vertical right
+      if (Math.abs(y - 240)  < 30) return 0;   // Route A top
+      if (Math.abs(y - 500)  < 30) return 1;   // Route B middle
+      return 2;                                  // Route C bottom
     };
     data.stops.filter(s => s.kind === 'bus_stop').forEach(s => {
       const ri = routeForStop(s.x, s.y);
@@ -161,11 +182,13 @@ function Minimap({ data }: { data: MinimapData }) {
     }}>
       <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 3px', letterSpacing: '0.18em', textAlign: 'center', fontWeight: 600 }}>MAP</p>
       <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 4 }} />
-      <div style={{ display: 'flex', gap: 7, marginTop: 4, justifyContent: 'center', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 6, marginTop: 4, justifyContent: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
-        <span style={{ fontSize: 7, color: '#4ade80' }}>■ Route A</span>
-        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ Route B</span>
-        <span style={{ fontSize: 7, color: '#c084fc' }}>■ Route C</span>
+        <span style={{ fontSize: 7, color: '#4ade80' }}>■ A</span>
+        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ B</span>
+        <span style={{ fontSize: 7, color: '#c084fc' }}>■ C</span>
+        <span style={{ fontSize: 7, color: '#38e8ff' }}>■ D</span>
+        <span style={{ fontSize: 7, color: '#ffd166' }}>■ E</span>
         <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
         <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
       </div>

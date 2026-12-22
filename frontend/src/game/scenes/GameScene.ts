@@ -96,12 +96,22 @@ const BUS_STOPS: TransitStop[] = [
   { id: 'stadium_s',  kind: 'bus_stop', name: 'Stadium',       position: { x: 220,  y: 760  }, options: ['bus'] },
   { id: 'riverside',  kind: 'bus_stop', name: 'Riverside',     position: { x: 790,  y: 760  }, options: ['bus'] },
   { id: 'airport_s',  kind: 'bus_stop', name: 'Airport Rd',    position: { x: 1380, y: 760  }, options: ['bus'] },
+  // Route D — x≈310 vertical road — connects left-side stops top→bottom
+  { id: 'northgate_v', kind: 'bus_stop', name: 'North Gate South', position: { x: 310, y: 200  }, options: ['bus'] },
+  { id: 'market_v',    kind: 'bus_stop', name: 'Market Junction',  position: { x: 310, y: 500  }, options: ['bus'] },
+  { id: 'stadium_v',   kind: 'bus_stop', name: 'Stadium West',     position: { x: 310, y: 800  }, options: ['bus'] },
+  // Route E — x≈1310 vertical road — connects right-side stops top→bottom
+  { id: 'eastgate_v',  kind: 'bus_stop', name: 'East Gate South',  position: { x: 1310, y: 200  }, options: ['bus'] },
+  { id: 'techpark_v',  kind: 'bus_stop', name: 'Tech Park North',  position: { x: 1310, y: 500  }, options: ['bus'] },
+  { id: 'airport_v',   kind: 'bus_stop', name: 'Airport West',     position: { x: 1310, y: 800  }, options: ['bus'] },
 ];
 
 // Bus routes — ordered stop-id lists (each route has buses running both ways)
-const BUS_ROUTE_A: string[] = ['northgate', 'midtown', 'eastgate'];   // y≈240
-const BUS_ROUTE_B: string[] = ['market',    'plaza',   'techpark'];   // y≈500
-const BUS_ROUTE_C: string[] = ['stadium_s', 'riverside','airport_s']; // y≈760
+const BUS_ROUTE_A: string[] = ['northgate', 'midtown', 'eastgate'];         // y≈240 horizontal
+const BUS_ROUTE_B: string[] = ['market',    'plaza',   'techpark'];         // y≈500 horizontal
+const BUS_ROUTE_C: string[] = ['stadium_s', 'riverside','airport_s'];       // y≈760 horizontal
+const BUS_ROUTE_D: string[] = ['northgate_v','market_v','stadium_v'];       // x≈310 vertical
+const BUS_ROUTE_E: string[] = ['eastgate_v', 'techpark_v','airport_v'];     // x≈1310 vertical
 
 const STOPS: TransitStop[] = [...TRAIN_STATIONS, ...BUS_STOPS];
 
@@ -142,6 +152,7 @@ export class GameScene extends Phaser.Scene {
   private dirArrow!:    Phaser.GameObjects.Graphics;
   private trafficCars:  { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number; length: number; stops: number[]; dwell: number; nextStop: number | null }[] = [];
   private junctions:    Set<number>[] = [];
+  private carSprites:   Phaser.GameObjects.Image[] = []; // flat list for overlap checks
 
   // Rail
   private rail!: Phaser.Curves.Path;
@@ -166,6 +177,7 @@ export class GameScene extends Phaser.Scene {
 
   // For flexible exit: stations the train is currently at / just left
   private trainAtStation: number = -1;   // index into TRAIN_STATIONS of current dwell
+  private hitByCar       = false;        // prevents re-triggering during death flash
 
   constructor() { super({ key: 'GameScene' }); }
 
@@ -209,6 +221,7 @@ export class GameScene extends Phaser.Scene {
     this.emitMinimapData();
     if (this.boarding) return;
     this.movePlayer();
+    this.checkCarCollision();
     this.checkStopProximity();
     this.checkDestinationReached();
   }
@@ -441,6 +454,7 @@ export class GameScene extends Phaser.Scene {
     this.ended = false;
     this.used.clear();
     this.waited = 0;
+    this.hitByCar = false;
     this.journeyStartTime = this.game.loop.time;
     this.promptId = '';
     this.trainAtStation = -1;
@@ -469,10 +483,12 @@ export class GameScene extends Phaser.Scene {
     this.startJourney();
     this.pendingEvent = null;
     this.boarding = false;
+    this.hitByCar = false;
     this.endRide();
     this.junctions.forEach(j => j.clear());
     this.trafficCars.forEach(c => c.sprite.destroy());
     this.trafficCars = [];
+    this.carSprites = [];
     this.pedestrians.forEach(p => p.sprite.destroy());
     this.pedestrians = [];
     this.spawnTraffic();
@@ -696,6 +712,42 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit('boarding-start', null);
   }
 
+  // ── Car collision — instant game over ─────────────────────────────────────
+
+  private checkCarCollision(): void {
+    if (this.hitByCar || this.ended || this.boarding) return;
+    const px = this.player.x, py = this.player.y;
+    const hit = this.trafficCars.some(car => {
+      // Skip stationary/offscreen cars
+      if (Math.abs(car.currentSpeed) < 5) return false;
+      const cx = car.sprite.x, cy = car.sprite.y;
+      // Tight hitbox: half-car-length × 12px wide
+      const hw = car.axis === 'h' ? car.length / 2 : 10;
+      const hh = car.axis === 'h' ? 10 : car.length / 2;
+      return Math.abs(px - cx) < hw + 6 && Math.abs(py - cy) < hh + 6;
+    });
+    if (!hit) return;
+
+    this.hitByCar = true;
+    // Flash the player red three times then end journey
+    this.player.setTint(0xff2222);
+    this.game.events.emit('notice', '🚗 Hit by a car!', false);
+    this.cameras.main.shake(300, 0.015);
+
+    this.time.addEvent({
+      delay: 100,
+      repeat: 5,
+      callback: () => {
+        this.player.setTint(this.player.tintTopLeft === 0xff2222 ? 0xffffff : 0xff2222);
+      },
+    });
+
+    this.time.delayedCall(650, () => {
+      this.player.clearTint();
+      this.endJourney(false);
+    });
+  }
+
   // ── Destination check ──────────────────────────────────────────────────────
 
   private checkDestinationReached(): void {
@@ -787,37 +839,43 @@ export class GameScene extends Phaser.Scene {
         min: -100, max: axis === 'h' ? GAME_WIDTH + 100 : GAME_HEIGHT + 100,
         length: 36, stops: [], dwell: 0, nextStop: null,
       });
+      this.carSprites.push(sprite);
     });
   }
 
   private spawnBuses(): void {
-    // Each route: two buses — one going right (+speed), one going left (-speed).
-    // Stop x-positions must exactly match the BUS_STOPS positions for boarding to work.
+    // Each route: two buses — one going forward, one going backward.
+    // Stop positions must exactly match BUS_STOPS positions for boarding to work.
 
-    // Route A — y≈240 road  stops at x: 200, 790, 1380
-    const rAStops = [200, 790, 1380];
-    // Route B — y≈500 road  stops at x: 220, 790, 1380
-    const rBStops = [220, 790, 1380];
-    // Route C — y≈760 road  stops at x: 220, 790, 1380
-    const rCStops = [220, 790, 1380];
+    // Horizontal routes — stop x coords
+    const rAStops = [200, 790, 1380];   // Route A y≈240
+    const rBStops = [220, 790, 1380];   // Route B y≈500
+    const rCStops = [220, 790, 1380];   // Route C y≈760
 
-    const busConfigs: [number, number, number, number[]][] = [
-      // [startX, laneY, speed, stopXs]
-      // Route A — rightbound  (lane y = H_ROADS[0]-7 = 233)
-      [-500,            H_ROADS[0] - 7,  52, rAStops],
-      // Route A — leftbound   (lane y = H_ROADS[0]+7 = 247)
+    // Vertical routes — stop y coords
+    const rDStops = [200, 500, 800];    // Route D x≈310
+    const rEStops = [200, 500, 800];    // Route E x≈1310
+
+    type HBusCfg = [number, number, number, number[]];        // [startX, laneY, speed, stopXs]
+    type VBusCfg = [number, number, number, number[], 'v'];   // [laneX, startY, speed, stopYs, 'v']
+
+    const hBuses: HBusCfg[] = [
+      [-500,             H_ROADS[0] - 7,  52, rAStops],
       [GAME_WIDTH + 400, H_ROADS[0] + 7, -52, [...rAStops].reverse()],
-      // Route B — rightbound  (lane y = H_ROADS[1]-7 = 493)
-      [-700,            H_ROADS[1] - 7,  50, rBStops],
-      // Route B — leftbound   (lane y = H_ROADS[1]+7 = 507)
+      [-700,             H_ROADS[1] - 7,  50, rBStops],
       [GAME_WIDTH + 600, H_ROADS[1] + 7, -50, [...rBStops].reverse()],
-      // Route C — rightbound  (lane y = H_ROADS[2]-7 = 753)
-      [-900,            H_ROADS[2] - 7,  48, rCStops],
-      // Route C — leftbound   (lane y = H_ROADS[2]+7 = 767)
+      [-900,             H_ROADS[2] - 7,  48, rCStops],
       [GAME_WIDTH + 800, H_ROADS[2] + 7, -48, [...rCStops].reverse()],
     ];
 
-    busConfigs.forEach(([x, y, speed, stops]) => {
+    const vBuses: VBusCfg[] = [
+      [V_ROADS[0] - 7, -300,              46, rDStops,              'v'],
+      [V_ROADS[0] + 7, GAME_HEIGHT + 300, -46, [...rDStops].reverse(), 'v'],
+      [V_ROADS[3] - 7, -400,              44, rEStops,              'v'],
+      [V_ROADS[3] + 7, GAME_HEIGHT + 400, -44, [...rEStops].reverse(), 'v'],
+    ];
+
+    hBuses.forEach(([x, y, speed, stops]) => {
       const sprite = this.add.image(x, y, 'bus_vehicle')
         .setDepth(5).setDisplaySize(44, 18).setFlipX(speed < 0);
       this.trafficCars.push({
@@ -825,6 +883,18 @@ export class GameScene extends Phaser.Scene {
         min: -150, max: GAME_WIDTH + 150,
         length: 44, stops: stops as number[], dwell: 0, nextStop: null,
       });
+      this.carSprites.push(sprite);
+    });
+
+    vBuses.forEach(([laneX, startY, speed, stops]) => {
+      const sprite = this.add.image(laneX, startY, 'bus_vehicle')
+        .setDepth(5).setDisplaySize(18, 44).setAngle(speed > 0 ? 90 : -90);
+      this.trafficCars.push({
+        sprite, speed, currentSpeed: Math.abs(speed), axis: 'v', lane: laneX,
+        min: -150, max: GAME_HEIGHT + 150,
+        length: 44, stops: stops as number[], dwell: 0, nextStop: null,
+      });
+      this.carSprites.push(sprite);
     });
   }
 
@@ -1012,6 +1082,12 @@ export class GameScene extends Phaser.Scene {
                .map(s => ({ x: s.position.x, y: s.position.y })),
       BUS_STOPS.filter(s => BUS_ROUTE_C.includes(s.id))
                .sort((a, b) => BUS_ROUTE_C.indexOf(a.id) - BUS_ROUTE_C.indexOf(b.id))
+               .map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_D.includes(s.id))
+               .sort((a, b) => BUS_ROUTE_D.indexOf(a.id) - BUS_ROUTE_D.indexOf(b.id))
+               .map(s => ({ x: s.position.x, y: s.position.y })),
+      BUS_STOPS.filter(s => BUS_ROUTE_E.includes(s.id))
+               .sort((a, b) => BUS_ROUTE_E.indexOf(a.id) - BUS_ROUTE_E.indexOf(b.id))
                .map(s => ({ x: s.position.x, y: s.position.y })),
     ];
 
