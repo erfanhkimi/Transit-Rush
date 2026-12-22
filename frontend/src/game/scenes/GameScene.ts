@@ -74,6 +74,7 @@ export class GameScene extends Phaser.Scene {
   private destLabel!: Phaser.GameObjects.Text;
   private buildings!: Phaser.Physics.Arcade.StaticGroup;
   private crowds!: Phaser.Physics.Arcade.StaticGroup;
+  private pedestrians: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h'|'v'; min: number; max: number }[] = [];
   private dirArrow!: Phaser.GameObjects.Graphics;
   private trafficCars: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
 
@@ -109,6 +110,7 @@ export class GameScene extends Phaser.Scene {
     this.startJourney();
     this.setupBoardingUI();
     this.spawnTraffic();
+    this.spawnPedestrians();
     this.setupDirectionArrow();
 
     // Listen for AI events injected from React
@@ -122,6 +124,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(): void {
+    // Traffic and pedestrians always move regardless of boarding state
+    this.updateTraffic();
+    this.updatePedestrians();
+    this.updateDirectionArrow();
+
     if (this.boarding) {
       this.updateBoarding();
       return;
@@ -130,8 +137,6 @@ export class GameScene extends Phaser.Scene {
     this.movePlayer();
     this.checkStopProximity();
     this.checkDestinationReached();
-    this.updateTraffic();
-    this.updateDirectionArrow();
   }
 
   // ── City construction ──────────────────────────────────────────────────────
@@ -207,6 +212,11 @@ export class GameScene extends Phaser.Scene {
     this.player = this.physics.add.sprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'player');
     this.player.setCollideWorldBounds(true);
     this.player.setDepth(10);
+
+    // Camera follows the player with a zoom so the city feels close
+    this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
+    this.cameras.main.setZoom(1.6);
+    this.cameras.main.setBounds(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     this.physics.add.collider(this.player, this.buildings);
 
@@ -324,7 +334,10 @@ export class GameScene extends Phaser.Scene {
     this.travelling      = false;
     this.trafficCars.forEach(c => c.sprite.destroy());
     this.trafficCars = [];
+    this.pedestrians.forEach(p => p.sprite.destroy());
+    this.pedestrians = [];
     this.spawnTraffic();
+    this.spawnPedestrians();
     this.boardingBar.setVisible(false);
     this.player.setMaxVelocity(PLAYER_SPEED);
   }
@@ -643,23 +656,31 @@ export class GameScene extends Phaser.Scene {
     const hCars = [
       { y: 192, speed:  55, color: 0x38e8ff },
       { y: 192, speed:  80, color: 0xff8a3d },
+      { y: 192, speed:  40, color: 0xffffff },
       { y: 372, speed: -65, color: 0xffd166 },
       { y: 372, speed: -50, color: 0xff4d6d },
+      { y: 372, speed: -90, color: 0x4ade80 },
     ];
     const vCars = [
       { x: 192, speed:  60, color: 0x4ade80 },
+      { x: 192, speed:  35, color: 0xffffff },
       { x: 572, speed: -55, color: 0xc084fc },
+      { x: 572, speed: -80, color: 0xff8a3d },
     ];
 
     hCars.forEach(({ y, speed, color }) => {
-      const startX = speed > 0 ? Phaser.Math.Between(-200, 0) : Phaser.Math.Between(GAME_WIDTH, GAME_WIDTH + 200);
-      const car = this.add.rectangle(startX, y, 28, 14, color, 0.85).setDepth(4);
+      const startX = speed > 0
+        ? Phaser.Math.Between(-400, -20)
+        : Phaser.Math.Between(GAME_WIDTH + 20, GAME_WIDTH + 400);
+      const car = this.add.rectangle(startX, y, 28, 14, color, 0.9).setDepth(4);
       this.trafficCars.push({ sprite: car, speed, axis: 'h', lane: y, min: -60, max: GAME_WIDTH + 60 });
     });
 
     vCars.forEach(({ x, speed, color }) => {
-      const startY = speed > 0 ? Phaser.Math.Between(-200, 0) : Phaser.Math.Between(GAME_HEIGHT, GAME_HEIGHT + 200);
-      const car = this.add.rectangle(x, startY, 14, 28, color, 0.85).setDepth(4);
+      const startY = speed > 0
+        ? Phaser.Math.Between(-400, -20)
+        : Phaser.Math.Between(GAME_HEIGHT + 20, GAME_HEIGHT + 400);
+      const car = this.add.rectangle(x, startY, 14, 28, color, 0.9).setDepth(4);
       this.trafficCars.push({ sprite: car, speed, axis: 'v', lane: x, min: -60, max: GAME_HEIGHT + 60 });
     });
   }
@@ -675,6 +696,50 @@ export class GameScene extends Phaser.Scene {
         car.sprite.y += car.speed * dt;
         if (car.speed > 0 && car.sprite.y > car.max) car.sprite.y = car.min;
         if (car.speed < 0 && car.sprite.y < car.min) car.sprite.y = car.max;
+      }
+    });
+  }
+
+  // ── Pedestrians ────────────────────────────────────────────────────────────
+
+  private spawnPedestrians(): void {
+    // Walk along the sidewalks: horizontal at y≈220 and y≈356, vertical at x≈216 and x≈556
+    const walkers = [
+      { x: 80,  y: 220, speed:  22, axis: 'h' as const },
+      { x: 350, y: 220, speed: -18, axis: 'h' as const },
+      { x: 500, y: 220, speed:  25, axis: 'h' as const },
+      { x: 200, y: 356, speed: -20, axis: 'h' as const },
+      { x: 600, y: 356, speed:  15, axis: 'h' as const },
+      { x: 216, y: 80,  speed:  18, axis: 'v' as const },
+      { x: 216, y: 440, speed: -22, axis: 'v' as const },
+      { x: 556, y: 300, speed:  20, axis: 'v' as const },
+      { x: 556, y: 500, speed: -16, axis: 'v' as const },
+    ];
+
+    walkers.forEach(({ x, y, speed, axis }) => {
+      // Pedestrians are small coloured dots
+      const colors = [0xffe0bd, 0xffd6a0, 0xc8a97a, 0xf4c2c2];
+      const color  = colors[Phaser.Math.Between(0, colors.length - 1)];
+      const p      = this.add.rectangle(x, y, 7, 10, color, 1).setDepth(8);
+      this.pedestrians.push({
+        sprite: p, speed, axis,
+        min: axis === 'h' ? -10 : -10,
+        max: axis === 'h' ? GAME_WIDTH + 10 : GAME_HEIGHT + 10,
+      });
+    });
+  }
+
+  private updatePedestrians(): void {
+    const dt = this.game.loop.delta / 1000;
+    this.pedestrians.forEach(p => {
+      if (p.axis === 'h') {
+        p.sprite.x += p.speed * dt;
+        if (p.speed > 0 && p.sprite.x > p.max) p.sprite.x = p.min;
+        if (p.speed < 0 && p.sprite.x < p.min) p.sprite.x = p.max;
+      } else {
+        p.sprite.y += p.speed * dt;
+        if (p.speed > 0 && p.sprite.y > p.max) p.sprite.y = p.min;
+        if (p.speed < 0 && p.sprite.y < p.min) p.sprite.y = p.max;
       }
     });
   }
