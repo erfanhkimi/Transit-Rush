@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Resources, TransitEvent } from '../../shared/types';
 
 export interface StopInfo { name: string; type: string; cost: number; wait: number }
@@ -9,19 +9,52 @@ interface HUDProps {
 }
 const icon = (t: string) => (t === 'bus' ? '🚌' : '🚆');
 
+/** Tracks boarding progress via rAF so HUD re-renders don't reset the bar. */
+function useBoardingProgress(boarding: StopInfo | null): number {
+  const [pct, setPct] = useState(0);
+  const startRef = useRef<number | null>(null);
+  const rafRef   = useRef<number>(0);
+
+  useEffect(() => {
+    if (!boarding) {
+      setPct(0);
+      startRef.current = null;
+      cancelAnimationFrame(rafRef.current);
+      return;
+    }
+    const duration = boarding.wait * 1000;
+    startRef.current = null;
+
+    const step = (now: number) => {
+      if (startRef.current === null) startRef.current = now;
+      const elapsed = now - startRef.current;
+      setPct(Math.min(1, elapsed / duration));
+      if (elapsed < duration) rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [boarding]);
+
+  return pct;
+}
+
 export default function HUD({ resources, disruption, destinationName, deadline, prompt, boarding, notice }: HUDProps) {
   const { timeRemaining: t, money, stress } = resources;
-  const colour = t <= 20 ? '#ff4d6d' : t <= 60 ? '#ff8a3d' : '#38e8ff';
+  const colour  = t <= 20 ? '#ff4d6d' : t <= 60 ? '#ff8a3d' : '#38e8ff';
   const sColour = stress >= 90 ? '#ff4d6d' : stress >= 70 ? '#ff8a3d' : '#4ade80';
+
   const [shown, setShown] = useState<Notice | null>(null);
   useEffect(() => {
     setShown(notice);
     const id = setTimeout(() => setShown(null), 2500);
     return () => clearTimeout(id);
   }, [notice]);
-  const kind = disruption ? String(disruption.event) : '';
+
+  const boardingPct = useBoardingProgress(boarding);
+
+  const kind      = disruption ? String(disruption.event) : '';
   const alertIcon = /bus/i.test(kind) ? '🚌' : /crowd/i.test(kind) ? '👥' : /train/i.test(kind) ? '🚆' : '⚠️';
-  const card = boarding ?? prompt;
+  const card      = boarding ?? prompt;
 
   return (
     <div className="absolute inset-0 z-10 pointer-events-none text-white select-none">
@@ -65,9 +98,11 @@ export default function HUD({ resources, disruption, destinationName, deadline, 
           <p className="flex justify-between font-bold"><span>{icon(card.type)} {card.name}</span><span className="text-[#ffd166]">${card.cost}</span></p>
           {boarding ? (
             <>
-              <p className="text-xs text-slate-300 mb-1">Boarding…</p>
+              <p className="text-xs text-slate-300 mb-1">
+                Boarding… <span className="text-[#38e8ff]">{Math.round(boardingPct * 100)}%</span>
+              </p>
               <div className="h-2 rounded-full bg-white/15 overflow-hidden">
-                <div className="h-full bg-[#38e8ff]" style={{ animation: `fill ${boarding.wait}s linear forwards` }} />
+                <div className="h-full bg-[#38e8ff] transition-none" style={{ width: `${boardingPct * 100}%` }} />
               </div>
             </>
           ) : (

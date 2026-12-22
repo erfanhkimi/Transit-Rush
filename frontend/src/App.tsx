@@ -11,6 +11,7 @@ import MainMenu      from './ui/screens/MainMenu';
 import ResultsScreen from './ui/screens/ResultsScreen';
 import type { Resources, TransitEvent, JourneyResult } from './shared/types';
 import { STARTING_MONEY, STARTING_STRESS } from './shared/constants';
+import { loadProgression, recordJourneyResult } from './progression/storage';
 
 type Screen = 'menu' | 'game' | 'results';
 
@@ -32,6 +33,7 @@ export default function App() {
   const [disruption,  setDisruption]  = useState<TransitEvent | null>(null);
   const [result,      setResult]      = useState<JourneyResult | null>(null);
   const [destName,    setDestName]    = useState('City Office');
+  const [highScore,   setHighScore]   = useState(() => loadProgression().highScore);
 
   const [deadline, setDeadline] = useState(120);
   const [prompt, setPrompt] = useState<StopInfo | null>(null);
@@ -77,6 +79,9 @@ export default function App() {
       game.events.on(EVT_JOURNEY_COMPLETE, (r: JourneyResult) => {
         setResult(r);
         setDestName(DESTINATION_NAMES[r.destinationId] ?? r.destinationId);
+        // Persist to LocalStorage — use last-used transport from resourcesAtEnd (walk is the default)
+        const updated = recordJourneyResult(r.score, r.success, 'walk', 0);
+        setHighScore(updated.highScore);
         game.scene.pause('GameScene');
         setScreen('results');
       });
@@ -136,7 +141,7 @@ export default function App() {
         {/* React overlays */}
         {screen === 'menu' && (
           <div className="absolute inset-0">
-            <MainMenu onStart={handleStart} />
+            <MainMenu onStart={handleStart} highScore={highScore} />
           </div>
         )}
 
@@ -157,6 +162,7 @@ export default function App() {
             <ResultsScreen
               result={result}
               destinationName={destName}
+              highScore={highScore}
               onRestart={handleRestart}
               onMenu={handleMenu}
             />

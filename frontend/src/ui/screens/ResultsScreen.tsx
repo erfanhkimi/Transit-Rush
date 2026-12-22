@@ -4,11 +4,12 @@ import type { JourneyResult } from '../../shared/types';
 interface ResultsScreenProps {
   result: JourneyResult;
   destinationName: string;
+  highScore: number;
   onRestart: () => void;
   onMenu: () => void;
 }
 
-export default function ResultsScreen({ result, destinationName, onRestart, onMenu }: ResultsScreenProps) {
+export default function ResultsScreen({ result, destinationName, highScore, onRestart, onMenu }: ResultsScreenProps) {
   const { success, score, breakdown, durationSeconds, resourcesAtEnd } = result;
   const mins = Math.floor(durationSeconds / 60);
   const secs = Math.floor(durationSeconds % 60);
@@ -42,7 +43,10 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
       <div className="text-7xl font-black text-yellow-400 mb-1 drop-shadow-[0_0_20px_rgba(255,215,0,0.5)]">
         {shown}<span className="text-2xl text-slate-400"> / 100</span>
       </div>
-      <p className="text-gray-500 text-sm mb-6">JOURNEY SCORE</p>
+      <p className="text-gray-500 text-sm mb-1">JOURNEY SCORE</p>
+      <p className="text-sm mb-6" style={{ color: score >= highScore ? '#4ade80' : '#64748b' }}>
+        {score >= highScore ? '🏆 New high score!' : `Best: ${highScore}`}
+      </p>
 
       {/* Breakdown */}
       <div className="panel w-96 mb-6 space-y-2 px-6 py-4">
