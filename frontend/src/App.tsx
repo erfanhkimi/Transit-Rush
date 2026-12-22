@@ -16,6 +16,7 @@ import { STARTING_MONEY, STARTING_STRESS, AI_CACHE_TTL_MS } from './shared/const
 import { loadProgression, recordJourneyResult } from './progression/storage';
 import { fetchDirectorEvent } from './api/director';
 import { buildStats, emptySession, type SessionData } from './ai/analyzer';
+import { MusicPlayer } from './audio/music';
 
 type Screen = 'menu' | 'tutorial' | 'game' | 'results';
 
@@ -58,6 +59,15 @@ export default function App() {
 
   useEffect(() => () => { gameRef.current?.destroy(true); gameRef.current = null; }, []);
 
+  // ── Music — switches per screen ────────────────────────────────────────
+  useEffect(() => {
+    if (screen === 'menu' || screen === 'tutorial' || screen === 'results') {
+      MusicPlayer.play('menu');
+    } else if (screen === 'game') {
+      MusicPlayer.play('game');
+    }
+  }, [screen]);
+
   // ── Boot Phaser when entering the game screen ───────────────────────────
   useEffect(() => {
     if (screen !== 'game') return;
@@ -87,6 +97,8 @@ export default function App() {
       game.events.on(EVT_RESOURCES_UPDATE, (r: Resources) => {
         setResources({ ...r });
         resourcesRef.current = r;
+        // Switch to urgent music when time is running low
+        MusicPlayer.setUrgent(r.timeRemaining <= 20);
       });
 
       game.events.on(EVT_JOURNEY_COMPLETE, (r: JourneyResult) => {
