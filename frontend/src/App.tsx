@@ -9,9 +9,11 @@ import {
 import HUD, { type StopInfo, type Notice } from './ui/components/HUD';
 import MainMenu      from './ui/screens/MainMenu';
 import ResultsScreen from './ui/screens/ResultsScreen';
-import type { Resources, TransitEvent, JourneyResult } from './shared/types';
-import { STARTING_MONEY, STARTING_STRESS } from './shared/constants';
+import type { Resources, TransitEvent, JourneyResult, TransitEventType, TransportType } from './shared/types';
+import { STARTING_MONEY, STARTING_STRESS, AI_CACHE_TTL_MS } from './shared/constants';
 import { loadProgression, recordJourneyResult } from './progression/storage';
+import { fetchDirectorEvent } from './api/director';
+import { buildStats, emptySession, type SessionData } from './ai/analyzer';
 
 type Screen = 'menu' | 'game' | 'results';
 
@@ -48,6 +50,9 @@ export default function App() {
   }, []);
   const gameRef     = useRef<Phaser.Game | null>(null);
   const disruptRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionRef  = useRef<SessionData>(emptySession());
+  const directorRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const resourcesRef = useRef<Resources>(DEFAULT_RESOURCES);
 
   // ── Boot Phaser when entering the game screen ───────────────────────────
   useEffect(() => {
@@ -73,13 +78,21 @@ export default function App() {
 
       game.events.on(EVT_RESOURCES_UPDATE, (r: Resources) => {
         setResources({ ...r });
+        resourcesRef.current = r;
       });
 
       game.events.on(EVT_JOURNEY_COMPLETE, (r: JourneyResult) => {
         setResult(r);
         setDestName(DESTINATION_NAMES[r.destinationId] ?? r.destinationId);
-        // Persist to LocalStorage — use last-used transport from resourcesAtEnd (walk is the default)
-        const updated = recordJourneyResult(r.score, r.success, 'walk', 0);
+        // Track transport used in session
+        const session = sessionRef.current;
+        if (r.success) {
+          session.journeysCompleted += 1;
+        } else {
+          session.journeysFailed += 1;
+        }
+        session.scores.push(r.score);
+        const updated = recordJourneyResult(r.score, r.success, 'walk' as TransportType, 0);
         setHighScore(updated.highScore);
         game.scene.pause('GameScene');
         setScreen('results');
@@ -87,10 +100,18 @@ export default function App() {
 
       game.events.on(EVT_DISRUPTION, (evt: TransitEvent) => {
         setDisruption(evt);
-        // Auto-clear disruption banner after 5 seconds
+        sessionRef.current.previousDisruptions.push(evt.event as TransitEventType);
         if (disruptRef.current) clearTimeout(disruptRef.current);
         disruptRef.current = setTimeout(() => setDisruption(null), 5000);
       });
+
+      // ── AI Director polling — every AI_CACHE_TTL_MS ms ──────────────────
+      directorRef.current = setInterval(async () => {
+        const stats = buildStats(sessionRef.current, resourcesRef.current);
+        const resp  = await fetchDirectorEvent(stats);
+        game.events.emit('inject-event', resp.upcomingEvent);
+        console.log(`[Director] ${resp.isFallback ? 'fallback' : 'AI'} event:`, resp.upcomingEvent.event);
+      }, AI_CACHE_TTL_MS);
     }, 50);
 
     return () => clearTimeout(timer);
@@ -99,8 +120,10 @@ export default function App() {
   // ── Destroy Phaser when leaving game screen ─────────────────────────────
   useEffect(() => {
     if (screen === 'menu' && gameRef.current) {
+      if (directorRef.current) clearInterval(directorRef.current);
       gameRef.current.destroy(true);
       gameRef.current = null;
+      sessionRef.current = emptySession();
     }
   }, [screen]);
 
