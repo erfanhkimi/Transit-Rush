@@ -74,6 +74,8 @@ export class GameScene extends Phaser.Scene {
   private destLabel!: Phaser.GameObjects.Text;
   private buildings!: Phaser.Physics.Arcade.StaticGroup;
   private crowds!: Phaser.Physics.Arcade.StaticGroup;
+  private dirArrow!: Phaser.GameObjects.Graphics;
+  private trafficCars: { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h' | 'v'; lane: number; min: number; max: number }[] = [];
 
   // State
   private resources!: Resources;
@@ -106,6 +108,8 @@ export class GameScene extends Phaser.Scene {
     this.setupInput();
     this.startJourney();
     this.setupBoardingUI();
+    this.spawnTraffic();
+    this.setupDirectionArrow();
 
     // Listen for AI events injected from React
     this.game.events.on('inject-event', (evt: TransitEvent) => {
@@ -126,6 +130,8 @@ export class GameScene extends Phaser.Scene {
     this.movePlayer();
     this.checkStopProximity();
     this.checkDestinationReached();
+    this.updateTraffic();
+    this.updateDirectionArrow();
   }
 
   // ── City construction ──────────────────────────────────────────────────────
@@ -316,6 +322,9 @@ export class GameScene extends Phaser.Scene {
     this.disruptionTimer = null;
     this.boarding        = false;
     this.travelling      = false;
+    this.trafficCars.forEach(c => c.sprite.destroy());
+    this.trafficCars = [];
+    this.spawnTraffic();
     this.boardingBar.setVisible(false);
     this.player.setMaxVelocity(PLAYER_SPEED);
   }
@@ -590,6 +599,84 @@ export class GameScene extends Phaser.Scene {
 
     this.game.events.emit(EVT_DISRUPTION, evt);
     this.emitResources();
+  }
+
+  // ── Direction arrow ────────────────────────────────────────────────────────
+
+  private setupDirectionArrow(): void {
+    this.dirArrow = this.add.graphics().setDepth(30);
+  }
+
+  private updateDirectionArrow(): void {
+    const dest  = DESTINATIONS[this.currentDestIndex];
+    const angle = Phaser.Math.Angle.Between(
+      this.player.x, this.player.y,
+      dest.position.x, dest.position.y,
+    );
+    const dist  = Phaser.Math.Distance.Between(
+      this.player.x, this.player.y,
+      dest.position.x, dest.position.y,
+    );
+
+    // Hide arrow when player is close enough to see the flag
+    this.dirArrow.setVisible(dist > 80);
+    if (dist <= 80) return;
+
+    const r     = 36;   // radius from player centre
+    const ax    = this.player.x + Math.cos(angle) * r;
+    const ay    = this.player.y + Math.sin(angle) * r;
+    const size  = 8;
+
+    this.dirArrow.clear();
+    this.dirArrow.fillStyle(0xffd166, 0.9);
+    // Draw a small filled triangle pointing in the direction of the destination
+    const tip  = { x: ax + Math.cos(angle) * size,       y: ay + Math.sin(angle) * size };
+    const left = { x: ax + Math.cos(angle + 2.4) * size, y: ay + Math.sin(angle + 2.4) * size };
+    const rght = { x: ax + Math.cos(angle - 2.4) * size, y: ay + Math.sin(angle - 2.4) * size };
+    this.dirArrow.fillTriangle(tip.x, tip.y, left.x, left.y, rght.x, rght.y);
+  }
+
+  // ── Traffic ────────────────────────────────────────────────────────────────
+
+  private spawnTraffic(): void {
+    // Horizontal road lanes at y≈192 and y≈372; vertical at x≈192 and x≈572
+    const hCars = [
+      { y: 192, speed:  55, color: 0x38e8ff },
+      { y: 192, speed:  80, color: 0xff8a3d },
+      { y: 372, speed: -65, color: 0xffd166 },
+      { y: 372, speed: -50, color: 0xff4d6d },
+    ];
+    const vCars = [
+      { x: 192, speed:  60, color: 0x4ade80 },
+      { x: 572, speed: -55, color: 0xc084fc },
+    ];
+
+    hCars.forEach(({ y, speed, color }) => {
+      const startX = speed > 0 ? Phaser.Math.Between(-200, 0) : Phaser.Math.Between(GAME_WIDTH, GAME_WIDTH + 200);
+      const car = this.add.rectangle(startX, y, 28, 14, color, 0.85).setDepth(4);
+      this.trafficCars.push({ sprite: car, speed, axis: 'h', lane: y, min: -60, max: GAME_WIDTH + 60 });
+    });
+
+    vCars.forEach(({ x, speed, color }) => {
+      const startY = speed > 0 ? Phaser.Math.Between(-200, 0) : Phaser.Math.Between(GAME_HEIGHT, GAME_HEIGHT + 200);
+      const car = this.add.rectangle(x, startY, 14, 28, color, 0.85).setDepth(4);
+      this.trafficCars.push({ sprite: car, speed, axis: 'v', lane: x, min: -60, max: GAME_HEIGHT + 60 });
+    });
+  }
+
+  private updateTraffic(): void {
+    const dt = this.game.loop.delta / 1000;
+    this.trafficCars.forEach(car => {
+      if (car.axis === 'h') {
+        car.sprite.x += car.speed * dt;
+        if (car.speed > 0 && car.sprite.x > car.max) car.sprite.x = car.min;
+        if (car.speed < 0 && car.sprite.x < car.min) car.sprite.x = car.max;
+      } else {
+        car.sprite.y += car.speed * dt;
+        if (car.speed > 0 && car.sprite.y > car.max) car.sprite.y = car.min;
+        if (car.speed < 0 && car.sprite.y < car.min) car.sprite.y = car.max;
+      }
+    });
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
