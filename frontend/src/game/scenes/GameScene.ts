@@ -15,6 +15,37 @@ export const EVT_JOURNEY_COMPLETE  = 'journey-complete';
 export const EVT_DISRUPTION        = 'disruption';
 export const EVT_BOARDING          = 'boarding';
 
+// ─── Fallback disruption pool (fires when no AI response is available) ───────
+const FALLBACK_EVENTS: TransitEvent[] = [
+  {
+    event: 'train_delay', stationId: 'central', duration: 15, severity: 'low',
+    reason: 'Signal fault at Central Station. Trains running 15 s late.',
+  },
+  {
+    event: 'crowd_surge', stationId: 'central', duration: 0, severity: 'medium',
+    reason: 'Rush-hour crowd surge near Central Station. Expect delays.',
+  },
+  {
+    event: 'bus_delay', stationId: 'market', duration: 10, severity: 'low',
+    reason: 'Market Bus Stop is running behind schedule.',
+    alternative: 'train',
+  },
+  {
+    event: 'station_congestion', stationId: 'north', duration: 0, severity: 'medium',
+    reason: 'North Terminal is congested. Movement is slower.',
+  },
+  {
+    event: 'service_cancelled', stationId: 'east', duration: 20, severity: 'high',
+    reason: 'East Bus service cancelled. Find an alternative route.',
+    alternative: 'train',
+  },
+  {
+    event: 'route_disruption', stationId: 'market', duration: 15, severity: 'medium',
+    reason: 'Road works near Market Bus Stop causing disruption.',
+    alternative: 'train',
+  },
+];
+
 // ─── City layout ────────────────────────────────────────────────────────────
 const STOPS: TransitStop[] = [
   { id: 'central',  kind: 'train_station', name: 'Central Station',  position: { x: 200, y: 150 }, options: ['train'] },
@@ -49,6 +80,7 @@ export class GameScene extends Phaser.Scene {
   private currentDestIndex = 0;
   private journeyStartTime = 0;
   private timerEvent!: Phaser.Time.TimerEvent;
+  private disruptionTimer: Phaser.Time.TimerEvent | null = null;
   private pendingEvent: TransitEvent | null = null;
   private boardingStop: TransitStop | null  = null;
   private boarding = false;
@@ -256,6 +288,16 @@ export class GameScene extends Phaser.Scene {
       loop:     true,
     });
 
+    // Schedule one fallback disruption per journey (20–40 s in)
+    const delay = Phaser.Math.Between(20_000, 40_000);
+    this.disruptionTimer = this.time.delayedCall(delay, () => {
+      // Only fire if the AI hasn't already queued something
+      if (!this.pendingEvent) {
+        const pool = FALLBACK_EVENTS;
+        this.pendingEvent = pool[Phaser.Math.Between(0, pool.length - 1)];
+      }
+    });
+
     this.emitResources();
   }
 
@@ -269,7 +311,8 @@ export class GameScene extends Phaser.Scene {
     this.player.setPosition(GAME_WIDTH / 2, GAME_HEIGHT / 2);
     this.placeDestination();
     this.startJourney();
-    this.pendingEvent = null;
+    this.pendingEvent    = null;
+    this.disruptionTimer = null;
     this.boarding     = false;
     this.boardingBar.setVisible(false);
     this.player.setMaxVelocity(PLAYER_SPEED);
