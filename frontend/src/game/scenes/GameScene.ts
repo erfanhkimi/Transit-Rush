@@ -289,7 +289,11 @@ export class GameScene extends Phaser.Scene {
           const ww = Math.round(w * bw),        wh = Math.round(h * bh);
           if (ww < 40 || wh < 40) return;
           const b = this.buildings.create(wx + ww / 2, wy + wh / 2, key) as Phaser.Physics.Arcade.Sprite;
-          b.setDisplaySize(ww, wh).refreshBody().setDepth(3).setTint(tintPalette[idx % tintPalette.length]);
+          // Scale uniformly to fit the slot — never stretch the texture
+          const nativeW = key === 'building_lg' ? 96 : key === 'building_wide' ? 112 : 72;
+          const nativeH = key === 'building_lg' ? 108 : key === 'building_wide' ? 64 : 72;
+          const scale   = Math.min(ww / nativeW, wh / nativeH);
+          b.setScale(scale).refreshBody().setDepth(3).setTint(tintPalette[idx % tintPalette.length]);
         });
         idx++;
       }
@@ -794,7 +798,8 @@ export class GameScene extends Phaser.Scene {
     this.trains.forEach(t => t.sprite.destroy());
     this.trains = [0, 1, 2].map(i => ({
       at: (RAIL_PERIM / 3) * i, dwell: 0, station: -1,
-      sprite: this.add.image(-99, -99, 'train_vehicle').setDisplaySize(52, 20).setDepth(8),
+      // Keep the native 80×26 aspect ratio — just scale down uniformly
+      sprite: this.add.image(-99, -99, 'train_vehicle').setDisplaySize(60, 20).setDepth(8),
     }));
   }
 
@@ -910,8 +915,9 @@ export class GameScene extends Phaser.Scene {
     });
 
     vBuses.forEach(([laneX, startY, speed, stops]) => {
+      // Rotate 90°, keep native bus proportions (44×18 same as horizontal buses)
       const sprite = this.add.image(laneX, startY, 'bus_vehicle')
-        .setDepth(5).setDisplaySize(18, 44).setAngle(speed > 0 ? 90 : -90);
+        .setDepth(5).setDisplaySize(44, 18).setAngle(speed > 0 ? 90 : -90);
       this.trafficCars.push({
         sprite, speed, currentSpeed: Math.abs(speed), axis: 'v', lane: laneX,
         min: -150, max: GAME_HEIGHT + 150,
