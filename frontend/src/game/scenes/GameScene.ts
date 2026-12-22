@@ -84,6 +84,7 @@ export class GameScene extends Phaser.Scene {
   private pendingEvent: TransitEvent | null = null;
   private boardingStop: TransitStop | null  = null;
   private boarding = false;
+  private travelling = false;  // true while the post-boarding travel tween is running
   private boardingBar!: Phaser.GameObjects.Rectangle;
   private boardingProgress = 0;
   private promptId = '';
@@ -313,7 +314,8 @@ export class GameScene extends Phaser.Scene {
     this.startJourney();
     this.pendingEvent    = null;
     this.disruptionTimer = null;
-    this.boarding     = false;
+    this.boarding        = false;
+    this.travelling      = false;
     this.boardingBar.setVisible(false);
     this.player.setMaxVelocity(PLAYER_SPEED);
   }
@@ -467,7 +469,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateBoarding(): void {
-    if (!this.boardingStop) return;
+    if (!this.boardingStop || this.travelling) return;
     const type   = this.boardingStop.options[0];
     const wait   = TRANSPORT_DEFAULTS[type].waitTime;
     this.boardingProgress = Math.min(1, this.boardingProgress + (1 / (wait * 60)));
@@ -478,17 +480,84 @@ export class GameScene extends Phaser.Scene {
     const dest   = DESTINATIONS[this.currentDestIndex];
     const config = (TRANSPORT_DEFAULTS as unknown as Record<string, { cost: number; duration: number; waitTime: number; reliability: number }>)[type];
 
-    // Subtract travel time
+    // Subtract travel time from resources immediately
     this.resources.timeRemaining = Math.max(0, this.resources.timeRemaining - config.duration);
     this.emitResources();
 
-    // Move player near the destination
-    this.player.setPosition(dest.position.x + 60, dest.position.y + 60);
+    // Build a road-following waypoint path from current player position to near the destination.
+    // Roads run horizontally at y≈196 and y≈376, vertically at x≈196 and x≈576.
+    const sx = this.player.x, sy = this.player.y;
+    const tx = dest.position.x + 50,  ty = dest.position.y + 50;
+    const roadY = sy < 280 ? 196 : 376;   // use the nearest horizontal road
+    const roadX = sx < 380 ? 196 : 576;   // use the nearest vertical road
 
+    // Waypoints: snap to road, travel along it, then drop to the destination
+    const waypoints = [
+      { x: sx,    y: roadY },   // move up/down onto the horizontal road
+      { x: roadX, y: roadY },   // travel along horizontal road to the junction
+      { x: roadX, y: ty    },   // drop down the vertical road toward dest
+      { x: tx,    y: ty    },   // final approach
+    ];
+
+    // Filter out near-zero-distance steps so the tween doesn't stutter
+    const path: { x: number; y: number }[] = [];
+    let prev = { x: sx, y: sy };
+    waypoints.forEach(wp => {
+      if (Phaser.Math.Distance.Between(prev.x, prev.y, wp.x, wp.y) > 8) {
+        path.push(wp);
+        prev = wp;
+      }
+    });
+
+    if (path.length === 0) {
+      // Already at destination — finish immediately
+      this.travelling = false;
+      this.finishTravel(type);
+      return;
+    }
+
+    this.travelling = true;
+
+    // Total path length to distribute the duration proportionally
+    let totalDist = Phaser.Math.Distance.Between(sx, sy, path[0].x, path[0].y);
+    for (let i = 1; i < path.length; i++) {
+      totalDist += Phaser.Math.Distance.Between(path[i - 1].x, path[i - 1].y, path[i].x, path[i].y);
+    }
+
+    // Chain tweens for each segment
+    const totalMs = config.duration * 1000;
+    let prevPos   = { x: sx, y: sy };
+
+    const runSegment = (index: number) => {
+      if (index >= path.length) {
+        this.travelling = false;
+        this.finishTravel(type);
+        return;
+      }
+      const wp      = path[index];
+      const segDist = Phaser.Math.Distance.Between(prevPos.x, prevPos.y, wp.x, wp.y);
+      const segMs   = totalDist > 0 ? (segDist / totalDist) * totalMs : totalMs / path.length;
+      prevPos       = { ...wp };
+
+      this.tweens.add({
+        targets:  this.player,
+        x:        wp.x,
+        y:        wp.y,
+        duration: segMs,
+        ease:     'Linear',
+        onComplete: () => runSegment(index + 1),
+      });
+    };
+
+    runSegment(0);
+  }
+
+  private finishTravel(type: TransportType): void {
     this.boarding     = false;
     this.boardingStop = null;
     this.boardingBar.setVisible(false);
     this.boardingProgress = 0;
+    this.player.setVelocity(0, 0);
     this.player.setMaxVelocity(PLAYER_SPEED);
     this.game.events.emit('boarding-start', null);
     this.game.events.emit('notice', `✓ Arrived by ${type}`, true);
