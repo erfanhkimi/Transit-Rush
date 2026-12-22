@@ -1,0 +1,657 @@
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 71b0cf4..579004f 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -6,7 +6,7 @@ import {
+   EVT_JOURNEY_COMPLETE,
+   EVT_DISRUPTION,
+ } from './game/scenes/GameScene';
+-import HUD           from './ui/components/HUD';
++import HUD, { type StopInfo, type Notice } from './ui/components/HUD';
+ import MainMenu      from './ui/screens/MainMenu';
+ import ResultsScreen from './ui/screens/ResultsScreen';
+ import type { Resources, TransitEvent, JourneyResult } from './shared/types';
+@@ -33,6 +33,18 @@ export default function App() {
+   const [result,      setResult]      = useState<JourneyResult | null>(null);
+   const [destName,    setDestName]    = useState('City Office');
+ 
++  const [deadline, setDeadline] = useState(120);
++  const [prompt, setPrompt] = useState<StopInfo | null>(null);
++  const [boarding, setBoarding] = useState<StopInfo | null>(null);
++  const [notice, setNotice] = useState<Notice | null>(null);
++  const [scale, setScale] = useState(1);
++  useEffect(() => {
++    const fit = () => setScale(Math.min(1, window.innerWidth / 800, window.innerHeight / 600));
++    fit();
++    window.addEventListener('resize', fit);
++    return () => window.removeEventListener('resize', fit);
++  }, []);
++
+   const gameRef     = useRef<Phaser.Game | null>(null);
+   const disruptRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+ 
+@@ -47,6 +59,17 @@ export default function App() {
+       const game = new Phaser.Game(gameConfig);
+       gameRef.current = game;
+ 
++      game.events.on('destination', (d: { name: string; deadline: number }) => {
++        setDestName(d.name);
++        setDeadline(d.deadline);
++        setPrompt(null);
++        setBoarding(null);
++        setNotice(null);
++      });
++      game.events.on('prompt', setPrompt);
++      game.events.on('boarding-start', setBoarding);
++      game.events.on('notice', (text: string, good: boolean) => setNotice({ id: Date.now(), text, good }));
++
+       game.events.on(EVT_RESOURCES_UPDATE, (r: Resources) => {
+         setResources({ ...r });
+       });
+@@ -54,6 +77,7 @@ export default function App() {
+       game.events.on(EVT_JOURNEY_COMPLETE, (r: JourneyResult) => {
+         setResult(r);
+         setDestName(DESTINATION_NAMES[r.destinationId] ?? r.destinationId);
++        game.scene.pause('GameScene');
+         setScreen('results');
+       });
+ 
+@@ -70,7 +94,7 @@ export default function App() {
+ 
+   // ── Destroy Phaser when leaving game screen ─────────────────────────────
+   useEffect(() => {
+-    if (screen !== 'game' && gameRef.current) {
++    if (screen === 'menu' && gameRef.current) {
+       gameRef.current.destroy(true);
+       gameRef.current = null;
+     }
+@@ -89,6 +113,7 @@ export default function App() {
+     setResult(null);
+     setScreen('game');
+     // Tell the running Phaser instance to advance to the next journey
++    gameRef.current?.scene.resume('GameScene');
+     gameRef.current?.events.emit('restart-journey');
+   }
+ 
+@@ -99,7 +124,7 @@ export default function App() {
+   // ── Render ───────────────────────────────────────────────────────────────
+   return (
+     <div className="flex items-center justify-center w-screen h-screen bg-black overflow-hidden">
+-      <div className="relative" style={{ width: 800, height: 600 }}>
++      <div className="relative" style={{ width: 800, height: 600, flexShrink: 0, transform: `scale(${scale})` }}>
+ 
+         {/* Phaser canvas mount point — always in DOM so Phaser can find it */}
+         <div
+@@ -119,7 +144,11 @@ export default function App() {
+           <HUD
+             resources={resources}
+             disruption={disruption}
+-            destinationName={destName || 'City Office'}
++            destinationName={destName}
++            deadline={deadline}
++            prompt={prompt}
++            boarding={boarding}
++            notice={notice}
+           />
+         )}
+ 
+diff --git a/frontend/src/game/scenes/GameScene.ts b/frontend/src/game/scenes/GameScene.ts
+index ecc4187..27e9b98 100644
+--- a/frontend/src/game/scenes/GameScene.ts
++++ b/frontend/src/game/scenes/GameScene.ts
+@@ -53,6 +53,7 @@ export class GameScene extends Phaser.Scene {
+   private boarding = false;
+   private boardingBar!: Phaser.GameObjects.Rectangle;
+   private boardingProgress = 0;
++  private promptId = '';
+ 
+   // HUD (minimal in-scene text — React handles the main HUD)
+   private interactHint!: Phaser.GameObjects.Text;
+@@ -109,6 +110,8 @@ export class GameScene extends Phaser.Scene {
+     this.add.tileSprite(0, 212, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
+     this.add.tileSprite(0, 356, GAME_WIDTH, 8, 'sidewalk').setOrigin(0, 0);
+ 
++    this.decorate();
++
+     // Buildings (static physics bodies = collision walls)
+     this.buildings = this.physics.add.staticGroup();
+ 
+@@ -129,6 +132,7 @@ export class GameScene extends Phaser.Scene {
+       const key = w > 64 ? 'building_lg' : 'building';
+       const b   = this.buildings.create(x + w / 2, y + h / 2, key) as Phaser.Physics.Arcade.Sprite;
+       b.setDisplaySize(w, h).refreshBody();
++      b.setTint([0xffffff, 0xc9d6ff, 0xffd9c2][(x + y) % 3]);
+     });
+ 
+     // Peak-hour crowds near the train stations
+@@ -142,6 +146,23 @@ export class GameScene extends Phaser.Scene {
+     });
+   }
+ 
++  private decorate(): void {
++    const g = this.add.graphics();
++    g.fillStyle(0xffd166, 0.7);
++    for (let x = 4; x < GAME_WIDTH; x += 28) [195, 375].forEach(y => g.fillRect(x, y, 14, 2));
++    for (let y = 4; y < GAME_HEIGHT; y += 28) [195, 575].forEach(x => g.fillRect(x, y, 2, 14));
++    g.fillStyle(0xdde6ff, 0.55);
++    [150, 224, 530, 604].forEach(x => [180, 360].forEach(y => {
++      for (let i = 2; i < 32; i += 8) g.fillRect(x, y + i, 22, 4);
++    }));
++    [[30, 170], [270, 170], [430, 230], [770, 170], [270, 350], [430, 410], [770, 350], [30, 570], [620, 560]].forEach(([x, y]) => {
++      g.fillStyle(0x1f8a70, 1).fillCircle(x, y, 10).fillStyle(0x35b58f, 1).fillCircle(x - 3, y - 3, 5);
++    });
++    [[170, 225], [225, 345], [550, 225], [605, 345], [170, 405], [605, 165]].forEach(([x, y]) => {
++      g.fillStyle(0xffd166, 0.12).fillCircle(x, y, 24).fillStyle(0xffd166, 1).fillCircle(x, y, 3);
++    });
++  }
++
+   private spawnPlayer(): void {
+     this.player = this.physics.add.sprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'player');
+     this.player.setCollideWorldBounds(true);
+@@ -161,7 +182,7 @@ export class GameScene extends Phaser.Scene {
+       const key    = stop.kind === 'train_station' ? 'train_stop' : 'bus_stop';
+       const sprite = this.add.sprite(stop.position.x, stop.position.y, key).setDepth(5);
+       const label  = this.add.text(stop.position.x, stop.position.y + 30, stop.name, {
+-        fontSize: '9px', color: '#ffffff', backgroundColor: '#00000088',
++        fontSize: '10px', color: '#ffffff', backgroundColor: '#0b1026ee', padding: { x: 6, y: 3 },
+       }).setOrigin(0.5).setDepth(6);
+       this.stopSprites.push(sprite);
+       this.stopLabels.push(label);
+@@ -171,7 +192,7 @@ export class GameScene extends Phaser.Scene {
+   private placeDestination(): void {
+     const dest      = DESTINATIONS[this.currentDestIndex];
+     this.destSprite = this.add.sprite(dest.position.x, dest.position.y, 'destination').setDepth(5);
+-    this.destLabel  = this.add.text(dest.position.x, dest.position.y - 30, `🏁 ${dest.name}`, {
++    this.destLabel  = this.add.text(dest.position.x, dest.position.y < 100 ? dest.position.y + 32 : dest.position.y - 30, `🏁 ${dest.name}`, {
+       fontSize: '10px', color: '#ffd700', backgroundColor: '#00000099',
+     }).setOrigin(0.5).setDepth(6);
+ 
+@@ -186,9 +207,7 @@ export class GameScene extends Phaser.Scene {
+   }
+ 
+   private setupBoardingUI(): void {
+-    // Boarding progress bar (hidden until player boards)
+-    this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT - 20, 200, 14, 0x333355)
+-      .setOrigin(0.5, 0.5).setDepth(19);
++    // Progress is drawn by the React HUD
+     this.boardingBar = this.add.rectangle(GAME_WIDTH / 2 - 100, GAME_HEIGHT - 20, 0, 12, 0x00d4ff)
+       .setOrigin(0, 0.5).setDepth(20).setVisible(false);
+ 
+@@ -219,7 +238,9 @@ export class GameScene extends Phaser.Scene {
+       money:         STARTING_MONEY,
+       stress:        STARTING_STRESS,
+     };
+-    this.journeyStartTime = this.time.now;
++    this.journeyStartTime = this.game.loop.time;
++    this.promptId = '';
++    this.game.events.emit('destination', dest);
+ 
+     this.timerEvent = this.time.addEvent({
+       delay:    1000,
+@@ -233,7 +254,9 @@ export class GameScene extends Phaser.Scene {
+ 
+   private restartJourney(): void {
+     this.currentDestIndex = (this.currentDestIndex + 1) % DESTINATIONS.length;
+-    this.timerEvent?.destroy();
++    this.time.removeAllEvents();
++    this.tweens.killAll();
++    this.input.keyboard!.resetKeys();
+     this.destSprite?.destroy();
+     this.destLabel?.destroy();
+     this.player.setPosition(GAME_WIDTH / 2, GAME_HEIGHT / 2);
+@@ -266,7 +289,7 @@ export class GameScene extends Phaser.Scene {
+     this.boarding = false;
+     this.boardingBar.setVisible(false);
+ 
+-    const elapsed   = (this.time.now - this.journeyStartTime) / 1000;
++    const elapsed   = (this.game.loop.time - this.journeyStartTime) / 1000;
+     const dest      = DESTINATIONS[this.currentDestIndex];
+     const timePct   = Math.max(0, this.resources.timeRemaining / dest.deadline);
+     const moneyPct  = this.resources.money / STARTING_MONEY;
+@@ -340,16 +363,29 @@ export class GameScene extends Phaser.Scene {
+       const hint = disrupted
+         ? `⚠ ${stop.name} disrupted! Press E to board anyway`
+         : `Press E to board at ${stop.name}`;
+-      this.interactHint.setText(hint);
++      this.interactHint.setText(hint).setVisible(false);
++      this.showPrompt(stop);
+ 
+       if (Phaser.Input.Keyboard.JustDown(this.input.keyboard!.addKey('E'))) {
+         this.startBoarding(stop);
+       }
+     } else {
+-      this.interactHint.setText('');
++      this.showPrompt(null);
+     }
+   }
+ 
++  private showPrompt(stop: TransitStop | null): void {
++    if ((stop?.id ?? '') === this.promptId) return;
++    this.promptId = stop?.id ?? '';
++    this.game.events.emit('prompt', stop && this.stopInfo(stop));
++  }
++
++  private stopInfo(stop: TransitStop) {
++    const type = stop.options[0];
++    const { cost, waitTime } = TRANSPORT_DEFAULTS[type];
++    return { name: stop.name, type, cost, wait: waitTime };
++  }
++
+   private startBoarding(stop: TransitStop): void {
+     if (this.resources.money <= 0 && stop.kind !== 'bus_stop') return;
+ 
+@@ -358,7 +394,7 @@ export class GameScene extends Phaser.Scene {
+     const cost    = config.cost;
+ 
+     if (this.resources.money < cost) {
+-      this.interactHint.setText('Not enough money! Walk instead.');
++      this.game.events.emit('notice', 'Not enough money. Walk instead.', false);
+       return;
+     }
+ 
+@@ -368,7 +404,7 @@ export class GameScene extends Phaser.Scene {
+     this.player.setVelocity(0, 0);
+ 
+     this.game.events.emit(EVT_BOARDING, { stop, type });
+-    this.boardingBar.setSize(0, 12).setVisible(true);
++    this.game.events.emit('boarding-start', this.stopInfo(stop));
+ 
+     // Add stress from waiting
+     this.resources.stress = Math.min(100, this.resources.stress + STRESS_PER_WAIT_SECOND * config.waitTime);
+@@ -405,6 +441,9 @@ export class GameScene extends Phaser.Scene {
+     this.boardingBar.setVisible(false);
+     this.boardingProgress = 0;
+     this.player.setMaxVelocity(PLAYER_SPEED);
++    this.game.events.emit('boarding-start', null);
++    this.game.events.emit('notice', `✓ Arrived by ${type}`, true);
++    this.cameras.main.flash(300, 56, 232, 255);
+   }
+ 
+   // ── Destination check ──────────────────────────────────────────────────────
+diff --git a/frontend/src/game/scenes/PreloadScene.ts b/frontend/src/game/scenes/PreloadScene.ts
+index dc053f5..63168b2 100644
+--- a/frontend/src/game/scenes/PreloadScene.ts
++++ b/frontend/src/game/scenes/PreloadScene.ts
+@@ -10,25 +10,29 @@ export class PreloadScene extends Phaser.Scene {
+   }
+ 
+   create(): void {
+-    this.makeRect('ground',      32, 32, 0x2d5a27);  // grass green
+-    this.makeRect('road',        32, 32, 0x444455);   // dark asphalt
+-    this.makeRect('building',    64, 64, 0x2a2a4a);   // dark building
+-    this.makeRect('building_lg', 96, 96, 0x1e1e3a);   // large building
+-    this.makeRect('sidewalk',    32, 32, 0x888898);    // pavement
+-    this.makeRect('player',      20, 28, 0x00d4ff);   // cyan player
+-    this.makeRect('train_stop',  48, 48, 0xe63946);   // red station
+-    this.makeRect('bus_stop',    32, 40, 0xf4a261);   // orange bus stop
+-    this.makeRect('destination', 40, 40, 0xffd700);   // gold destination
+-    this.makeRect('crowd',       20, 20, 0xff6b6b);   // crowd blob
++    const draw = (key: string, w: number, h: number, paint: (g: Phaser.GameObjects.Graphics) => void) => {
++      const g = this.make.graphics({ x: 0, y: 0 });
++      paint(g);
++      g.generateTexture(key, w, h);
++      g.destroy();
++    };
++    const box = (key: string, w: number, h: number, c: number, mark: (g: Phaser.GameObjects.Graphics) => void) =>
++      draw(key, w, h, g => { g.fillStyle(c).fillRoundedRect(0, 0, w, h, 7); mark(g); });
+ 
+-    this.scene.start('GameScene');
+-  }
++    draw('ground', 32, 32, g => g.fillStyle(0x17213f).fillRect(0, 0, 32, 32).fillStyle(0x222f55).fillRect(1, 1, 14, 14).fillRect(17, 17, 14, 14));
++    draw('road', 32, 32, g => g.fillStyle(0x2b2f42).fillRect(0, 0, 32, 32).fillStyle(0x363b52).fillRect(7, 9, 2, 2).fillRect(22, 24, 2, 2));
++    draw('sidewalk', 32, 32, g => g.fillStyle(0x7b84a8).fillRect(0, 0, 32, 32).fillStyle(0x5c6486).fillRect(0, 0, 1, 32));
++    ([['building', 64], ['building_lg', 96]] as const).forEach(([key, n]) => box(key, n, n, 0x333d72, g => {
++      g.fillStyle(0x4a569a).fillRect(4, 4, n - 8, 8);
++      for (let y = 20; y < n - 10; y += 16)
++        for (let x = 10; x < n - 12; x += 18) g.fillStyle((x + y) % 5 ? 0xffd166 : 0x1a2147).fillRect(x, y, 9, 8);
++    }));
++    box('player', 20, 28, 0x38e8ff, g => g.fillStyle(0xffe0bd).fillCircle(10, 8, 6).fillStyle(0x0b1026).fillRect(4, 17, 12, 7));
++    box('train_stop', 48, 48, 0xff4d6d, g => g.fillStyle(0xffffff).fillRoundedRect(12, 8, 24, 30, 6).fillStyle(0x0b1026).fillRect(16, 13, 16, 10).fillCircle(18, 31, 3).fillCircle(30, 31, 3));
++    box('bus_stop', 32, 40, 0xff8a3d, g => g.fillStyle(0xffffff).fillRoundedRect(5, 8, 22, 22, 4).fillStyle(0x0b1026).fillRect(8, 12, 16, 8).fillCircle(10, 31, 3).fillCircle(22, 31, 3));
++    box('destination', 40, 40, 0xffd166, g => g.fillStyle(0x0b1026).fillRect(12, 8, 3, 26).fillTriangle(15, 8, 32, 14, 15, 21));
++    draw('crowd', 20, 20, g => g.fillStyle(0xff8fa3).fillCircle(10, 5, 4).fillRoundedRect(4, 9, 12, 11, 4));
+ 
+-  private makeRect(key: string, w: number, h: number, color: number): void {
+-    const g = this.make.graphics({ x: 0, y: 0 });
+-    g.fillStyle(color, 1);
+-    g.fillRect(0, 0, w, h);
+-    g.generateTexture(key, w, h);
+-    g.destroy();
++    this.scene.start('GameScene');
+   }
+ }
+diff --git a/frontend/src/ui/components/HUD.tsx b/frontend/src/ui/components/HUD.tsx
+index 817ecf2..9da3d81 100644
+--- a/frontend/src/ui/components/HUD.tsx
++++ b/frontend/src/ui/components/HUD.tsx
+@@ -1,78 +1,80 @@
++import { useEffect, useState } from 'react';
+ import type { Resources, TransitEvent } from '../../shared/types';
+ 
++export interface StopInfo { name: string; type: string; cost: number; wait: number }
++export interface Notice { id: number; text: string; good: boolean }
+ interface HUDProps {
+-  resources: Resources;
+-  disruption: TransitEvent | null;
+-  destinationName: string;
++  resources: Resources; disruption: TransitEvent | null; destinationName: string; deadline: number;
++  prompt: StopInfo | null; boarding: StopInfo | null; notice: Notice | null;
+ }
++const icon = (t: string) => (t === 'bus' ? '🚌' : '🚆');
+ 
+-export default function HUD({ resources, disruption, destinationName }: HUDProps) {
+-  const { timeRemaining, money, stress } = resources;
+-
+-  const mins    = Math.floor(timeRemaining / 60);
+-  const secs    = timeRemaining % 60;
+-  const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
+-
+-  const stressColor = stress >= 90 ? 'bg-red-500'
+-                    : stress >= 70 ? 'bg-orange-400'
+-                    : 'bg-green-500';
+-
+-  const timeColor = timeRemaining <= 20 ? 'text-red-400 animate-pulse'
+-                  : timeRemaining <= 60 ? 'text-orange-300'
+-                  : 'text-cyan-300';
++export default function HUD({ resources, disruption, destinationName, deadline, prompt, boarding, notice }: HUDProps) {
++  const { timeRemaining: t, money, stress } = resources;
++  const colour = t <= 20 ? '#ff4d6d' : t <= 60 ? '#ff8a3d' : '#38e8ff';
++  const sColour = stress >= 90 ? '#ff4d6d' : stress >= 70 ? '#ff8a3d' : '#4ade80';
++  const [shown, setShown] = useState<Notice | null>(null);
++  useEffect(() => {
++    setShown(notice);
++    const id = setTimeout(() => setShown(null), 2500);
++    return () => clearTimeout(id);
++  }, [notice]);
++  const kind = disruption ? String(disruption.event) : '';
++  const alertIcon = /bus/i.test(kind) ? '🚌' : /crowd/i.test(kind) ? '👥' : /train/i.test(kind) ? '🚆' : '⚠️';
++  const card = boarding ?? prompt;
+ 
+   return (
+-    <div className="absolute top-0 left-0 right-0 z-10 pointer-events-none">
+-      {/* Top bar */}
+-      <div className="flex items-center justify-between px-4 py-2 bg-black/70 backdrop-blur-sm border-b border-cyan-900">
+-        {/* Destination */}
+-        <div className="flex items-center gap-2">
+-          <span className="text-yellow-400 text-sm">🏁</span>
+-          <span className="text-white text-sm font-medium">{destinationName}</span>
+-        </div>
+-
+-        {/* Timer */}
+-        <div className={`text-2xl font-bold font-mono ${timeColor}`}>
+-          ⏱ {timeStr}
+-        </div>
+-
+-        {/* Money */}
+-        <div className="text-green-400 text-sm font-semibold">
+-          💰 ${money}
+-        </div>
++    <div className="absolute inset-0 z-10 pointer-events-none text-white select-none">
++      <div className="panel absolute top-2 left-2 px-4 py-1.5 w-52">
++        <p className="text-[10px] tracking-widest text-slate-400">DESTINATION</p>
++        <p className="font-bold text-[#ffd166]">🏁 {destinationName}</p>
+       </div>
+-
+-      {/* Stress bar */}
+-      <div className="px-4 py-1 bg-black/50">
+-        <div className="flex items-center gap-2">
+-          <span className="text-xs text-gray-400 w-12">Stress</span>
+-          <div className="flex-1 h-2 bg-gray-800 rounded-full overflow-hidden">
+-            <div
+-              className={`h-full rounded-full transition-all duration-300 ${stressColor}`}
+-              style={{ width: `${stress}%` }}
+-            />
+-          </div>
+-          <span className="text-xs text-gray-400 w-8 text-right">{Math.round(stress)}%</span>
++      <div className={`absolute top-1 left-1/2 -ml-9 w-[72px] h-[72px] rounded-full bg-[#0e142ce6] ${t <= 20 ? 'urgent' : ''}`}>
++        <svg viewBox="0 0 36 36" className="-rotate-90">
++          <circle cx="18" cy="18" r="15.9" fill="none" strokeWidth="2.5" stroke={colour} pathLength="100"
++            strokeDasharray={`${Math.min(100, (t / deadline) * 100)} 100`} />
++        </svg>
++        <span className="absolute inset-0 grid place-items-center font-mono font-bold text-lg" style={{ color: colour }}>
++          {Math.floor(t / 60)}:{String(t % 60).padStart(2, '0')}
++        </span>
++      </div>
++      <div className="panel absolute top-2 right-2 px-4 py-1.5 w-52">
++        <p className="flex justify-between font-bold"><span>🪙 Money</span><span key={money} className="flash text-[#4ade80]">${money}</span></p>
++        <p className="flex justify-between text-[11px]" style={{ color: sColour }}>
++          <span>{stress >= 90 ? '😵 Overwhelmed' : stress >= 70 ? '😣 Tense' : '🙂 Calm'}</span><span>{Math.round(stress)}%</span>
++        </p>
++        <div className="flex gap-0.5">
++          {Array.from({ length: 10 }, (_, i) => (
++            <i key={i} className="h-1.5 flex-1 rounded-full" style={{ background: stress > i * 10 ? sColour : '#ffffff1f' }} />
++          ))}
+         </div>
+       </div>
+-
+-      {/* Disruption alert */}
+       {disruption && (
+-        <div className="mx-4 mt-2 px-4 py-2 bg-red-900/80 border border-red-500 rounded text-sm text-red-200 animate-pulse">
+-          <span className="font-bold text-red-400">⚠ DISRUPTION: </span>
+-          {disruption.reason}
+-          {disruption.alternative && (
+-            <span className="ml-2 text-yellow-300">
+-              → Take {disruption.alternative} instead
+-            </span>
++        <div className="panel pop absolute top-20 left-1/2 -translate-x-1/2 w-96 px-4 py-2 text-sm" style={{ borderLeft: '6px solid #ff8a3d' }}>
++          {alertIcon} <b>{disruption.reason}</b>
++          {disruption.alternative && <span className="text-[#ffd166]"> Try the {disruption.alternative}.</span>}
++        </div>
++      )}
++      {shown && (
++        <div key={shown.id} className="panel pop absolute bottom-24 left-1/2 -translate-x-1/2 px-5 py-2 text-sm font-bold whitespace-nowrap" style={{ color: shown.good ? '#4ade80' : '#ff4d6d' }}>
++          {shown.text}
++        </div>
++      )}
++      {card && (
++        <div className="panel pop absolute bottom-3 left-1/2 -translate-x-1/2 w-80 px-4 py-2">
++          <p className="flex justify-between font-bold"><span>{icon(card.type)} {card.name}</span><span className="text-[#ffd166]">${card.cost}</span></p>
++          {boarding ? (
++            <>
++              <p className="text-xs text-slate-300 mb-1">Boarding…</p>
++              <div className="h-2 rounded-full bg-white/15 overflow-hidden">
++                <div className="h-full bg-[#38e8ff]" style={{ animation: `fill ${boarding.wait}s linear forwards` }} />
++              </div>
++            </>
++          ) : (
++            <p className="text-sm text-slate-300">Press <span className="key">E</span> to board</p>
+           )}
+         </div>
+       )}
+-
+-      {/* Controls hint */}
+-      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs text-gray-500 pointer-events-none">
+-        WASD / Arrow keys to move &nbsp;·&nbsp; E to board transport
+-      </div>
+     </div>
+   );
+ }
+diff --git a/frontend/src/ui/screens/MainMenu.tsx b/frontend/src/ui/screens/MainMenu.tsx
+index 3be0421..0c77f28 100644
+--- a/frontend/src/ui/screens/MainMenu.tsx
++++ b/frontend/src/ui/screens/MainMenu.tsx
+@@ -1,43 +1,27 @@
+-interface MainMenuProps {
+-  onStart: () => void;
+-}
+-
+-export default function MainMenu({ onStart }: MainMenuProps) {
++export default function MainMenu({ onStart }: { onStart: () => void }) {
+   return (
+-    <div className="flex flex-col items-center justify-center w-full h-full bg-[#0d0d1a] text-white select-none">
+-      {/* Title */}
+-      <div className="mb-2 text-center">
+-        <h1 className="text-6xl font-black tracking-widest text-cyan-400 drop-shadow-[0_0_20px_rgba(0,212,255,0.6)]">
+-          TRANSIT
+-        </h1>
+-        <h1 className="text-6xl font-black tracking-widest text-yellow-400 drop-shadow-[0_0_20px_rgba(255,215,0,0.6)] -mt-3">
+-          RUSH
+-        </h1>
++    <div className="scene relative flex flex-col items-center justify-center w-full h-full text-white select-none">
++      <div className="absolute bottom-0 inset-x-0 flex items-end gap-1 opacity-70">
++        {[90,150,110,200,130,80,170,120,210,100,160,95].map((h, i) => (
++          <div key={i} className="flex-1 rounded-t-md" style={{ height: h, background: 'repeating-linear-gradient(#0000 0 12px,#ffd16655 12px 17px), #111936' }} />
++        ))}
++      </div>
++      <div className="absolute bottom-0 inset-x-0 h-12 bg-[#070a18]">
++        {['#38e8ff','#ff8a3d','#ffd166'].map((c, i) => (
++          <i key={c} className="car" style={{ color: c, top: 8 + i * 13, animationDuration: `${4 + i * 1.7}s` }} />
++        ))}
+       </div>
+-
+-      <p className="text-gray-400 text-sm mb-10 tracking-widest uppercase">
+-        Every journey is a race. Every decision matters.
+-      </p>
+-
+-      {/* How to play */}
+-      <div className="mb-10 max-w-sm text-center space-y-1 text-sm text-gray-400 border border-gray-700 rounded-lg px-6 py-4 bg-white/5">
+-        <p className="text-cyan-300 font-semibold mb-2">HOW TO PLAY</p>
+-        <p>🗺 Navigate the city with <span className="text-white">WASD</span> or arrow keys</p>
+-        <p>🚉 Press <span className="text-white">E</span> near a stop to board transport</p>
+-        <p>🏁 Reach your destination before time runs out</p>
+-        <p>⚠ Watch out for AI-generated disruptions!</p>
+-        <p>⚖️ Balance <span className="text-cyan-300">Time</span>, <span className="text-green-300">Money</span> and <span className="text-orange-300">Stress</span></p>
++      <div className="relative flex flex-col items-center pop">
++        <h1 className="title text-center"><span className="text-[#38e8ff]">TRANSIT</span><br /><span className="text-[#ff8a3d]">RUSH</span></h1>
++        <p className="mt-4 mb-5 text-[#ffd166] tracking-[.2em] uppercase text-sm font-semibold">Beat the clock. Find your way.</p>
++        <button onClick={onStart} className="btn btn-go text-xl">START JOURNEY</button>
++        <div className="panel mt-7 mb-10 px-7 py-4 w-[460px] text-sm text-slate-300 space-y-2">
++          <p className="font-bold tracking-widest text-[#38e8ff]">HOW TO PLAY</p>
++          <p><span className="key">W</span><span className="key">A</span><span className="key">S</span><span className="key">D</span> or <span className="key">↑</span><span className="key">←</span><span className="key">↓</span><span className="key">→</span> to move</p>
++          <p><span className="key">E</span> at a station or bus stop to board</p>
++          <p>Reach the flag in time. Watch your money and stress.</p>
++        </div>
+       </div>
+-
+-      {/* Start button */}
+-      <button
+-        onClick={onStart}
+-        className="px-12 py-4 text-xl font-bold tracking-widest bg-cyan-500 hover:bg-cyan-400 text-black rounded-full transition-all duration-200 hover:scale-105 active:scale-95 shadow-[0_0_30px_rgba(0,212,255,0.4)] cursor-pointer"
+-      >
+-        START JOURNEY
+-      </button>
+-
+-      <p className="mt-6 text-xs text-gray-600">AI-Powered Adaptive City · Built for LARPathon 2026</p>
+     </div>
+   );
+ }
+diff --git a/frontend/src/ui/screens/ResultsScreen.tsx b/frontend/src/ui/screens/ResultsScreen.tsx
+index 7cbf3d7..3a8e0cb 100644
+--- a/frontend/src/ui/screens/ResultsScreen.tsx
++++ b/frontend/src/ui/screens/ResultsScreen.tsx
+@@ -1,3 +1,4 @@
++import { useEffect, useState } from 'react';
+ import type { JourneyResult } from '../../shared/types';
+ 
+ interface ResultsScreenProps {
+@@ -12,11 +13,24 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
+   const mins = Math.floor(durationSeconds / 60);
+   const secs = Math.floor(durationSeconds % 60);
+ 
++  const [shown, setShown] = useState(0);
++  useEffect(() => {
++    let frame = 0;
++    const start = performance.now();
++    const step = (now: number) => {
++      const p = Math.min(1, (now - start) / 1200);
++      setShown(Math.round(score * p));
++      if (p < 1) frame = requestAnimationFrame(step);
++    };
++    frame = requestAnimationFrame(step);
++    return () => cancelAnimationFrame(frame);
++  }, [score]);
++
+   return (
+-    <div className="flex flex-col items-center justify-center w-full h-full bg-[#0d0d1a]/95 text-white select-none">
++    <div className="flex flex-col items-center justify-center w-full h-full scene pop text-white select-none">
+       {/* Result banner */}
+-      <div className={`text-5xl font-black mb-2 ${success ? 'text-green-400' : 'text-red-400'}`}>
+-        {success ? '✅ ARRIVED!' : '⏰ TIME\'S UP!'}
++      <div className={`title !text-6xl mb-3 ${success ? 'text-[#4ade80]' : 'text-[#ff8a3d]'}`}>
++        {success ? 'ARRIVED!' : 'TIME\'S UP!'}
+       </div>
+       <p className="text-gray-400 mb-6">
+         {success
+@@ -26,17 +40,17 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
+ 
+       {/* Score */}
+       <div className="text-7xl font-black text-yellow-400 mb-1 drop-shadow-[0_0_20px_rgba(255,215,0,0.5)]">
+-        {score}
++        {shown}<span className="text-2xl text-slate-400"> / 100</span>
+       </div>
+       <p className="text-gray-500 text-sm mb-6">JOURNEY SCORE</p>
+ 
+       {/* Breakdown */}
+-      <div className="w-72 mb-6 space-y-2 border border-gray-700 rounded-lg px-6 py-4 bg-white/5">
++      <div className="panel w-96 mb-6 space-y-2 px-6 py-4">
+         <p className="text-cyan-300 font-semibold text-sm mb-3 text-center">SCORE BREAKDOWN</p>
+ 
+-        <ScoreRow label="⏱ Time Bonus"      value={breakdown.timeBonus}       max={40} color="cyan" />
+-        <ScoreRow label="💰 Money Bonus"     value={breakdown.moneyBonus}      max={20} color="green" />
+-        <ScoreRow label="😤 Stress Penalty"  value={-breakdown.stressPenalty}  max={20} color="orange" invert />
++        <ScoreRow label="⏱ Time Bonus"      value={success ? breakdown.timeBonus : 0}       max={40} color="cyan" />
++        <ScoreRow label="💰 Money Bonus"     value={success ? breakdown.moneyBonus : 0}      max={20} color="green" />
++        <ScoreRow label="😌 Calm Bonus"  value={success ? 20 - breakdown.stressPenalty : 0}  max={20} color="orange" />
+         <ScoreRow label="🗺 Efficiency"      value={breakdown.efficiencyBonus} max={20} color="yellow" />
+ 
+         <hr className="border-gray-700 my-2" />
+@@ -61,13 +75,13 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
+       <div className="flex gap-4">
+         <button
+           onClick={onRestart}
+-          className="px-8 py-3 font-bold tracking-wider bg-cyan-500 hover:bg-cyan-400 text-black rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer"
++          className="btn btn-go"
+         >
+           NEXT JOURNEY
+         </button>
+         <button
+           onClick={onMenu}
+-          className="px-8 py-3 font-bold tracking-wider border border-gray-600 hover:border-gray-400 text-gray-300 hover:text-white rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer"
++          className="btn btn-alt"
+         >
+           MAIN MENU
+         </button>
+@@ -77,9 +91,9 @@ export default function ResultsScreen({ result, destinationName, onRestart, onMe
+ }
+ 
+ function ScoreRow({
+-  label, value, max, color, invert = false,
++  label, value, max, color,
+ }: {
+-  label: string; value: number; max: number; color: string; invert?: boolean;
++  label: string; value: number; max: number; color: string;
+ }) {
+   const colorMap: Record<string, string> = {
+     cyan:   'bg-cyan-500',
+@@ -95,7 +109,7 @@ function ScoreRow({
+       <span className="text-gray-400 w-32 shrink-0">{label}</span>
+       <div className="flex-1 h-1.5 bg-gray-800 rounded-full overflow-hidden">
+         <div
+-          className={`h-full rounded-full ${invert && value < 0 ? 'bg-red-500' : colorMap[color]}`}
++          className={`h-full rounded-full ${colorMap[color]}`}
+           style={{ width: `${pct}%` }}
+         />
+       </div>
+diff --git a/frontend/src/ui/styles/index.css b/frontend/src/ui/styles/index.css
+index f1d8c73..740b541 100644
+--- a/frontend/src/ui/styles/index.css
++++ b/frontend/src/ui/styles/index.css
+@@ -1 +1,18 @@
+ @import "tailwindcss";
++:root{--navy:#0b1026;--cyan:#38e8ff;--blue:#4d7cff;--orange:#ff8a3d;--yellow:#ffd166;--red:#ff4d6d;--green:#4ade80}
++.scene{background:radial-gradient(ellipse at 50% 110%,#1d2b64,var(--navy) 65%);overflow:hidden}
++.panel{background:rgb(14 20 44/.88);border-radius:18px;box-shadow:0 8px 30px #0008,inset 0 1px #ffffff1a}
++.btn{font-weight:800;letter-spacing:.14em;border-radius:999px;padding:13px 34px;cursor:pointer;transition:transform .15s,filter .15s}
++.btn:hover{transform:translateY(-3px);filter:brightness(1.15)}.btn:active{transform:translateY(1px)}
++.btn-go{background:var(--cyan);color:var(--navy);box-shadow:0 5px 0 #1791a8,0 0 30px #38e8ff66}
++.btn-alt{background:#ffffff14;color:#fff}
++.key{display:inline-block;min-width:26px;padding:2px 7px;margin:0 2px;border-radius:6px;background:#eef;color:var(--navy);font:700 12px monospace;box-shadow:0 3px 0 #889}
++.title{font-size:84px;line-height:.9;font-weight:900;font-style:italic;text-shadow:0 5px 0 #16204d,0 0 30px currentColor}
++.pop{animation:pop .4s ease-out}.flash{animation:flash .7s}.urgent{animation:pulse2 .6s infinite}
++.car{position:absolute;height:5px;width:46px;border-radius:9px;background:currentColor;box-shadow:0 0 14px currentColor;animation:drive linear infinite}
++@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.92)}}
++@keyframes flash{0%{color:var(--red);transform:scale(1.35)}}
++@keyframes pulse2{50%{transform:scale(1.09)}}
++@keyframes drive{from{left:-60px}to{left:860px}}
++@keyframes fill{from{width:0}to{width:100%}}
++@media (prefers-reduced-motion:reduce){.pop,.flash,.urgent,.car{animation:none}}
