@@ -84,26 +84,26 @@ function computeMarks(): number[] {
 }
 
 const BUS_STOPS: TransitStop[] = [
-  // Route A — y≈240 road (top horizontal) — 3 stops
-  { id: 'northgate',  kind: 'bus_stop', name: 'North Gate',    position: { x: 200,  y: 240  }, options: ['bus'] },
-  { id: 'midtown',    kind: 'bus_stop', name: 'Midtown',       position: { x: 790,  y: 240  }, options: ['bus'] },
-  { id: 'eastgate',   kind: 'bus_stop', name: 'East Gate',     position: { x: 1380, y: 240  }, options: ['bus'] },
-  // Route B — y≈500 road (middle horizontal) — 3 stops
-  { id: 'market',     kind: 'bus_stop', name: 'Market St',     position: { x: 220,  y: 500  }, options: ['bus'] },
-  { id: 'plaza',      kind: 'bus_stop', name: 'City Plaza',    position: { x: 790,  y: 500  }, options: ['bus'] },
-  { id: 'techpark',   kind: 'bus_stop', name: 'Tech Park',     position: { x: 1380, y: 500  }, options: ['bus'] },
-  // Route C — y≈760 road (bottom horizontal) — 3 stops
-  { id: 'stadium_s',  kind: 'bus_stop', name: 'Stadium',       position: { x: 220,  y: 760  }, options: ['bus'] },
-  { id: 'riverside',  kind: 'bus_stop', name: 'Riverside',     position: { x: 790,  y: 760  }, options: ['bus'] },
-  { id: 'airport_s',  kind: 'bus_stop', name: 'Airport Rd',    position: { x: 1380, y: 760  }, options: ['bus'] },
-  // Route D — x≈310 vertical road — connects left-side stops top→bottom
-  { id: 'northgate_v', kind: 'bus_stop', name: 'North Gate South', position: { x: 310, y: 200  }, options: ['bus'] },
-  { id: 'market_v',    kind: 'bus_stop', name: 'Market Junction',  position: { x: 310, y: 500  }, options: ['bus'] },
-  { id: 'stadium_v',   kind: 'bus_stop', name: 'Stadium West',     position: { x: 310, y: 800  }, options: ['bus'] },
-  // Route E — x≈1310 vertical road — connects right-side stops top→bottom
-  { id: 'eastgate_v',  kind: 'bus_stop', name: 'East Gate South',  position: { x: 1310, y: 200  }, options: ['bus'] },
-  { id: 'techpark_v',  kind: 'bus_stop', name: 'Tech Park North',  position: { x: 1310, y: 500  }, options: ['bus'] },
-  { id: 'airport_v',   kind: 'bus_stop', name: 'Airport West',     position: { x: 1310, y: 800  }, options: ['bus'] },
+  // Route A — above y=240 road (sidewalk at y=208) — 3 stops
+  { id: 'northgate',  kind: 'bus_stop', name: 'North Gate',         position: { x: 200,  y: 208  }, options: ['bus'] },
+  { id: 'midtown',    kind: 'bus_stop', name: 'Midtown',            position: { x: 790,  y: 208  }, options: ['bus'] },
+  { id: 'eastgate',   kind: 'bus_stop', name: 'East Gate',          position: { x: 1380, y: 208  }, options: ['bus'] },
+  // Route B — above y=500 road (sidewalk at y=468) — 3 stops
+  { id: 'market',     kind: 'bus_stop', name: 'Market St',          position: { x: 220,  y: 468  }, options: ['bus'] },
+  { id: 'plaza',      kind: 'bus_stop', name: 'City Plaza',         position: { x: 790,  y: 468  }, options: ['bus'] },
+  { id: 'techpark',   kind: 'bus_stop', name: 'Tech Park',          position: { x: 1380, y: 468  }, options: ['bus'] },
+  // Route C — above y=760 road (sidewalk at y=728) — 3 stops
+  { id: 'stadium_s',  kind: 'bus_stop', name: 'Stadium',            position: { x: 220,  y: 728  }, options: ['bus'] },
+  { id: 'riverside',  kind: 'bus_stop', name: 'Riverside',          position: { x: 790,  y: 728  }, options: ['bus'] },
+  { id: 'airport_s',  kind: 'bus_stop', name: 'Airport Rd',         position: { x: 1380, y: 728  }, options: ['bus'] },
+  // Route D — left of x=310 road (sidewalk at x=278) — connects left-side stops
+  { id: 'northgate_v', kind: 'bus_stop', name: 'North Gate South',  position: { x: 278, y: 180  }, options: ['bus'] },
+  { id: 'market_v',    kind: 'bus_stop', name: 'Market Junction',   position: { x: 278, y: 480  }, options: ['bus'] },
+  { id: 'stadium_v',   kind: 'bus_stop', name: 'Stadium West',      position: { x: 278, y: 780  }, options: ['bus'] },
+  // Route E — left of x=1310 road (sidewalk at x=1278) — connects right-side stops
+  { id: 'eastgate_v',  kind: 'bus_stop', name: 'East Gate South',   position: { x: 1278, y: 180  }, options: ['bus'] },
+  { id: 'techpark_v',  kind: 'bus_stop', name: 'Tech Park North',   position: { x: 1278, y: 480  }, options: ['bus'] },
+  { id: 'airport_v',   kind: 'bus_stop', name: 'Airport West',      position: { x: 1278, y: 780  }, options: ['bus'] },
 ];
 
 // Bus routes — ordered stop-id lists (each route has buses running both ways)
@@ -129,7 +129,7 @@ export interface MinimapData {
   px: number; py: number;          // player position (world coords)
   dx: number; dy: number;          // destination position
   stops: Array<{ x: number; y: number; kind: 'train_station' | 'bus_stop' }>;
-  buses: Array<{ x: number; y: number }>;    // live bus sprite positions
+  buses: Array<{ x: number; y: number; route: number }>;  // live bus positions + route index
   busRoutes: Array<Array<{ x: number; y: number }>>;  // route A and B stop sequences
   worldW: number; worldH: number;
 }
@@ -150,7 +150,7 @@ export class GameScene extends Phaser.Scene {
   private crowds!:      Phaser.Physics.Arcade.StaticGroup;
   private pedestrians:  { sprite: Phaser.GameObjects.Rectangle; speed: number; axis: 'h' | 'v'; min: number; max: number }[] = [];
   private dirArrow!:    Phaser.GameObjects.Graphics;
-  private trafficCars:  { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number; length: number; stops: number[]; dwell: number; nextStop: number | null }[] = [];
+  private trafficCars:  { sprite: Phaser.GameObjects.Image; speed: number; currentSpeed: number; axis: 'h' | 'v'; lane: number; min: number; max: number; length: number; stops: number[]; dwell: number; nextStop: number | null; routeIdx: number }[] = [];
   private junctions:    Set<number>[] = [];
   private carSprites:   Phaser.GameObjects.Image[] = []; // flat list for overlap checks
 
@@ -865,7 +865,7 @@ export class GameScene extends Phaser.Scene {
         sprite, speed, currentSpeed: speed, axis,
         lane: axis === 'h' ? y : x,
         min: -100, max: axis === 'h' ? GAME_WIDTH + 100 : GAME_HEIGHT + 100,
-        length: 36, stops: [], dwell: 0, nextStop: null,
+        length: 36, stops: [], dwell: 0, nextStop: null, routeIdx: -1,
       });
       this.carSprites.push(sprite);
     });
@@ -875,53 +875,53 @@ export class GameScene extends Phaser.Scene {
     // Each route: two buses — one going forward, one going backward.
     // Stop positions must exactly match BUS_STOPS positions for boarding to work.
 
-    // Horizontal routes — stop x coords
+    // Horizontal routes — stop x coords (buses dwell near these x positions)
     const rAStops = [200, 790, 1380];   // Route A y≈240
     const rBStops = [220, 790, 1380];   // Route B y≈500
     const rCStops = [220, 790, 1380];   // Route C y≈760
 
     // Vertical routes — stop y coords
-    const rDStops = [200, 500, 800];    // Route D x≈310
-    const rEStops = [200, 500, 800];    // Route E x≈1310
+    const rDStops = [180, 480, 780];    // Route D x≈310
+    const rEStops = [180, 480, 780];    // Route E x≈1310
 
-    type HBusCfg = [number, number, number, number[]];        // [startX, laneY, speed, stopXs]
-    type VBusCfg = [number, number, number, number[], 'v'];   // [laneX, startY, speed, stopYs, 'v']
+    type HBusCfg = [number, number, number, number[], number];        // [startX, laneY, speed, stopXs, routeIdx]
+    type VBusCfg = [number, number, number, number[], 'v', number];   // [laneX, startY, speed, stopYs, 'v', routeIdx]
 
     const hBuses: HBusCfg[] = [
-      [-500,             H_ROADS[0] - 7,  52, rAStops],
-      [GAME_WIDTH + 400, H_ROADS[0] + 7, -52, [...rAStops].reverse()],
-      [-700,             H_ROADS[1] - 7,  50, rBStops],
-      [GAME_WIDTH + 600, H_ROADS[1] + 7, -50, [...rBStops].reverse()],
-      [-900,             H_ROADS[2] - 7,  48, rCStops],
-      [GAME_WIDTH + 800, H_ROADS[2] + 7, -48, [...rCStops].reverse()],
+      [-500,             H_ROADS[0] - 7,  52, rAStops, 0],
+      [GAME_WIDTH + 400, H_ROADS[0] + 7, -52, [...rAStops].reverse(), 0],
+      [-700,             H_ROADS[1] - 7,  50, rBStops, 1],
+      [GAME_WIDTH + 600, H_ROADS[1] + 7, -50, [...rBStops].reverse(), 1],
+      [-900,             H_ROADS[2] - 7,  48, rCStops, 2],
+      [GAME_WIDTH + 800, H_ROADS[2] + 7, -48, [...rCStops].reverse(), 2],
     ];
 
     const vBuses: VBusCfg[] = [
-      [V_ROADS[0] - 7, -300,              46, rDStops,              'v'],
-      [V_ROADS[0] + 7, GAME_HEIGHT + 300, -46, [...rDStops].reverse(), 'v'],
-      [V_ROADS[3] - 7, -400,              44, rEStops,              'v'],
-      [V_ROADS[3] + 7, GAME_HEIGHT + 400, -44, [...rEStops].reverse(), 'v'],
+      [V_ROADS[0] - 7, -300,              46, rDStops,              'v', 3],
+      [V_ROADS[0] + 7, GAME_HEIGHT + 300, -46, [...rDStops].reverse(), 'v', 3],
+      [V_ROADS[3] - 7, -400,              44, rEStops,              'v', 4],
+      [V_ROADS[3] + 7, GAME_HEIGHT + 400, -44, [...rEStops].reverse(), 'v', 4],
     ];
 
-    hBuses.forEach(([x, y, speed, stops]) => {
+    hBuses.forEach(([x, y, speed, stops, ri]) => {
       const sprite = this.add.image(x, y, 'bus_vehicle')
         .setDepth(5).setDisplaySize(44, 18).setFlipX(speed < 0);
       this.trafficCars.push({
         sprite, speed, currentSpeed: Math.abs(speed), axis: 'h', lane: y,
         min: -150, max: GAME_WIDTH + 150,
-        length: 44, stops: stops as number[], dwell: 0, nextStop: null,
+        length: 44, stops: stops as number[], dwell: 0, nextStop: null, routeIdx: ri,
       });
       this.carSprites.push(sprite);
     });
 
-    vBuses.forEach(([laneX, startY, speed, stops]) => {
+    vBuses.forEach(([laneX, startY, speed, stops, , ri]) => {
       // Rotate 90°, keep native bus proportions (44×18 same as horizontal buses)
       const sprite = this.add.image(laneX, startY, 'bus_vehicle')
         .setDepth(5).setDisplaySize(44, 18).setAngle(speed > 0 ? 90 : -90);
       this.trafficCars.push({
         sprite, speed, currentSpeed: Math.abs(speed), axis: 'v', lane: laneX,
         min: -150, max: GAME_HEIGHT + 150,
-        length: 44, stops: stops as number[], dwell: 0, nextStop: null,
+        length: 44, stops: stops as number[], dwell: 0, nextStop: null, routeIdx: ri,
       });
       this.carSprites.push(sprite);
     });
@@ -1096,10 +1096,10 @@ export class GameScene extends Phaser.Scene {
   private emitMinimapData(): void {
     const dest = DESTINATIONS[this.currentDestIndex];
 
-    // Collect live bus positions (trafficCars with scheduled stops = buses)
+    // Collect live bus positions with their route index
     const buses = this.trafficCars
       .filter(c => c.stops.length > 0)
-      .map(c => ({ x: c.sprite.x, y: c.sprite.y }));
+      .map(c => ({ x: c.sprite.x, y: c.sprite.y, route: c.routeIdx }));
 
     // Bus route polylines — one per route, in stop order
     const busRoutes = [

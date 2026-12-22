@@ -48,12 +48,24 @@ function useBoardingProgress(boarding: StopInfo | null): number {
   return pct;
 }
 
-/** Minimap drawn on a canvas element, updated each render. */
+/** Minimap drawn on a canvas element, updated each render. Supports minimize/maximize. */
 function Minimap({ data }: { data: MinimapData }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [minimized, setMinimized] = useState(false);
   const W = 240, H = 180;
+  const routeColors = ['#4ade80', '#ff8a3d', '#c084fc', '#38e8ff', '#ffd166'];
+
+  // Colour bus stops by which route they belong to
+  const routeForStop = (x: number, y: number) => {
+    if (Math.abs(x - 278)  < 50) return 3;   // Route D — left vertical
+    if (Math.abs(x - 1278) < 50) return 4;   // Route E — right vertical
+    if (Math.abs(y - 208)  < 50) return 0;   // Route A — top horizontal
+    if (Math.abs(y - 468)  < 50) return 1;   // Route B — middle horizontal
+    return 2;                                  // Route C — bottom horizontal
+  };
 
   useEffect(() => {
+    if (minimized) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -62,37 +74,29 @@ function Minimap({ data }: { data: MinimapData }) {
     const sx = (wx: number) => (wx / data.worldW) * W;
     const sy = (wy: number) => (wy / data.worldH) * H;
 
-    // ── Background ──────────────────────────────────────────────────────────
+    // Background
     ctx.fillStyle = '#0a0f1e';
     ctx.fillRect(0, 0, W, H);
 
-    // ── Rail loop — thick with station tick marks ───────────────────────────
+    // Rail loop
     ctx.strokeStyle = '#8896bb';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([]);
     ctx.strokeRect(sx(20), sy(20), sx(1580) - sx(20), sy(1180) - sy(20));
-    // Station tick marks on the rail
+
+    // Station tick marks on rail
     data.stops.filter(s => s.kind === 'train_station').forEach(s => {
       ctx.strokeStyle = '#e8355a';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      // Perpendicular tick — figure out which edge the station is on
-      const onTop    = s.y < 50;
-      const onBottom = s.y > 1100;
-      const onLeft   = s.x < 50;
-      const onRight  = s.x > 1500;
-      if (onTop || onBottom) {
-        ctx.moveTo(sx(s.x), sy(s.y) - 4);
-        ctx.lineTo(sx(s.x), sy(s.y) + 4);
-      } else if (onLeft || onRight) {
-        ctx.moveTo(sx(s.x) - 4, sy(s.y));
-        ctx.lineTo(sx(s.x) + 4, sy(s.y));
-      }
+      const onTop = s.y < 50, onBottom = s.y > 1100;
+      const onLeft = s.x < 50, onRight = s.x > 1500;
+      if (onTop || onBottom) { ctx.moveTo(sx(s.x), sy(s.y) - 4); ctx.lineTo(sx(s.x), sy(s.y) + 4); }
+      else if (onLeft || onRight) { ctx.moveTo(sx(s.x) - 4, sy(s.y)); ctx.lineTo(sx(s.x) + 4, sy(s.y)); }
       ctx.stroke();
     });
 
-    // ── Bus routes — 5 routes, each a distinct colour ───────────────────────
-    const routeColors = ['#4ade80', '#ff8a3d', '#c084fc', '#38e8ff', '#ffd166'];
+    // Bus route lines — dashed, one colour per route
     data.busRoutes.forEach((route, ri) => {
       if (route.length < 2) return;
       ctx.strokeStyle = routeColors[ri % routeColors.length];
@@ -105,93 +109,88 @@ function Minimap({ data }: { data: MinimapData }) {
     });
     ctx.setLineDash([]);
 
-    // ── Train stations ──────────────────────────────────────────────────────
+    // Train stations
     data.stops.filter(s => s.kind === 'train_station').forEach(s => {
       ctx.fillStyle = '#e8355a';
       ctx.strokeStyle = '#ff8fa3';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(sx(s.x), sy(s.y), 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.fill(); ctx.stroke();
     });
 
-    // ── Bus stops ───────────────────────────────────────────────────────────
-    // Colour by route: A=green(y≈240), B=orange(y≈500), C=purple(y≈760),
-    //                  D=cyan(x≈310),  E=yellow(x≈1310)
-    const routeForStop = (x: number, y: number) => {
-      if (Math.abs(x - 310)  < 40) return 3;   // Route D vertical left
-      if (Math.abs(x - 1310) < 40) return 4;   // Route E vertical right
-      if (Math.abs(y - 240)  < 30) return 0;   // Route A top
-      if (Math.abs(y - 500)  < 30) return 1;   // Route B middle
-      return 2;                                  // Route C bottom
-    };
+    // Bus stops — coloured by route
     data.stops.filter(s => s.kind === 'bus_stop').forEach(s => {
       const ri = routeForStop(s.x, s.y);
       ctx.fillStyle = routeColors[ri];
-      ctx.strokeStyle = '#ffffff44';
+      ctx.strokeStyle = '#ffffff55';
       ctx.lineWidth = 0.8;
       ctx.fillRect(sx(s.x) - 4, sy(s.y) - 4, 8, 8);
       ctx.strokeRect(sx(s.x) - 4, sy(s.y) - 4, 8, 8);
     });
 
-    // ── Live buses ──────────────────────────────────────────────────────────
+    // Live buses — use route index directly for correct colour
     data.buses.forEach(b => {
-      if (b.x < -50 || b.x > data.worldW + 50 || b.y < 0 || b.y > data.worldH) return;
-      const ri = routeForStop(b.x, b.y);
-      ctx.fillStyle = routeColors[ri];
+      if (b.x < -60 || b.x > data.worldW + 60 || b.y < -60 || b.y > data.worldH + 60) return;
+      ctx.fillStyle = routeColors[b.route % routeColors.length];
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 0.8;
       ctx.fillRect(sx(b.x) - 5, sy(b.y) - 2.5, 10, 5);
       ctx.strokeRect(sx(b.x) - 5, sy(b.y) - 2.5, 10, 5);
     });
 
-    // ── Destination ─────────────────────────────────────────────────────────
-    ctx.fillStyle = '#ffd166';
-    ctx.strokeStyle = '#fff0a0';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(sx(data.dx), sy(data.dy), 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Destination
+    ctx.fillStyle = '#ffd166'; ctx.strokeStyle = '#fff0a0'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(sx(data.dx), sy(data.dy), 5.5, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#0a0f1e';
-    ctx.beginPath();
-    ctx.arc(sx(data.dx), sy(data.dy), 2, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(sx(data.dx), sy(data.dy), 2, 0, Math.PI * 2); ctx.fill();
 
-    // ── Player ──────────────────────────────────────────────────────────────
-    ctx.strokeStyle = '#38e8ff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(sx(data.px), sy(data.py), 5.5, 0, Math.PI * 2);
-    ctx.stroke();
+    // Player
+    ctx.strokeStyle = '#38e8ff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx(data.px), sy(data.py), 5.5, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = '#38e8ff';
-    ctx.beginPath();
-    ctx.arc(sx(data.px), sy(data.py), 3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(sx(data.px), sy(data.py), 3, 0, Math.PI * 2); ctx.fill();
   });
 
   return (
     <div style={{
       position: 'absolute', bottom: 72, right: 8,
-      border: '1px solid #38e8ff55',
-      borderRadius: 8,
-      background: '#0a0f1eee',
-      padding: '5px 5px 4px',
+      border: '1px solid #38e8ff55', borderRadius: 8,
+      background: '#0a0f1eee', padding: '4px 6px',
       boxShadow: '0 4px 20px #000c',
+      pointerEvents: 'auto',
     }}>
-      <p style={{ color: '#38e8ff', fontSize: 8, margin: '0 0 3px', letterSpacing: '0.18em', textAlign: 'center', fontWeight: 600 }}>MAP</p>
-      <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 4 }} />
-      <div style={{ display: 'flex', gap: 6, marginTop: 4, justifyContent: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
-        <span style={{ fontSize: 7, color: '#4ade80' }}>■ A</span>
-        <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ B</span>
-        <span style={{ fontSize: 7, color: '#c084fc' }}>■ C</span>
-        <span style={{ fontSize: 7, color: '#38e8ff' }}>■ D</span>
-        <span style={{ fontSize: 7, color: '#ffd166' }}>■ E</span>
-        <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
-        <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
+      {/* Header — always visible, click to toggle */}
+      <div
+        onClick={() => setMinimized(m => !m)}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          cursor: 'pointer', marginBottom: minimized ? 0 : 3, userSelect: 'none',
+        }}
+      >
+        <span style={{ color: '#38e8ff', fontSize: 8, letterSpacing: '0.18em', fontWeight: 600 }}>MAP</span>
+        <span style={{ color: '#38e8ff', fontSize: 10, marginLeft: 10, lineHeight: 1 }}>
+          {minimized ? '▲' : '▼'}
+        </span>
       </div>
+
+      {/* Canvas + legend — hidden when minimized */}
+      {!minimized && (
+        <>
+          <canvas ref={canvasRef} width={W} height={H} style={{ display: 'block', borderRadius: 4 }} />
+          <div style={{ display: 'flex', gap: 6, marginTop: 4, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 7, color: '#e8355a' }}>● Train</span>
+            <span style={{ fontSize: 7, color: '#4ade80' }}>■ A</span>
+            <span style={{ fontSize: 7, color: '#ff8a3d' }}>■ B</span>
+            <span style={{ fontSize: 7, color: '#c084fc' }}>■ C</span>
+            <span style={{ fontSize: 7, color: '#38e8ff' }}>■ D</span>
+            <span style={{ fontSize: 7, color: '#ffd166' }}>■ E</span>
+            <span style={{ fontSize: 7, color: '#ffd166' }}>● Dest</span>
+            <span style={{ fontSize: 7, color: '#38e8ff' }}>◎ You</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
